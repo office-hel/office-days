@@ -704,7 +704,7 @@ var MONTHS = ['January','February','March','April','May','June','July','August',
 var MON3 = MONTHS.map(function (m) { return m.slice(0, 3); });
 var WD_LONG = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 var WD_1 = ['M','T','W','T','F','S','S'];
-var APP_VERSION = '1.3';
+var APP_VERSION = '1.4';
 var WIZ_STEPS = ['hello', 'install', 'opennow', 'name', 'office', 'target', 'auto', 'link', 'phone', 'fix', 'leave', 'remind', 'news', 'script', 'area', 'features', 'done'];
 var CUTOFF_HOUR = 17;          // after this, an unlogged today no longer counts as "left"
 var OFFICE_LAT = 60.1898, OFFICE_LNG = 24.9575;
@@ -719,10 +719,85 @@ var DEFAULT_SPOTS = [
 ];
 var OLD_SPOTS = [{ lat: 60.190023, lng: 24.956509 }, { lat: 60.18957, lng: 24.958471 }];   // the campus before version 1
 var CAMPUS_ADDR = 'Satamaradankatu 5, Aleksis Kiven katu 3–5, 7 and 9, Fleminginkatu 27';
+// Countries: public holidays, the extra bank days off, and the city to show weather for before an office is set
+var COUNTRIES = {
+  FI: { name: 'Finland', adj: 'Finnish', city: 'Helsinki', lat: 60.17, lng: 24.94, eves: 'Midsummer Eve and Christmas Eve' },
+  SE: { name: 'Sweden', adj: 'Swedish', city: 'Stockholm', lat: 59.33, lng: 18.07, eves: 'Midsummer Eve, Christmas Eve and New Year’s Eve' },
+  DK: { name: 'Denmark', adj: 'Danish', city: 'Copenhagen', lat: 55.68, lng: 12.57, eves: 'Constitution Day, Christmas Eve, New Year’s Eve and the Friday after Ascension' }
+};
+var CTRY_ORDER = ['FI', 'SE', 'DK'];
+function guessCountry() {
+  try { var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; if (tz === 'Europe/Stockholm') return 'SE'; if (tz === 'Europe/Copenhagen') return 'DK'; } catch (e) {}
+  return 'FI';
+}
+// Nordea's main offices ("HQ buildings"). Every building/entrance address is a spot; a day counts near any spot
+// of the offices you pick. find = what to type in the phone's map, r = phone circle size, cover = what it covers.
+var OFFICES = [
+  { id: 'fi-vallila', c: 'FI', name: 'Nordea Vallila campus', city: 'Helsinki', addr: CAMPUS_ADDR, campus: 1,
+    wizName: 'Nordea Vallila campus, Helsinki', wizSub: 'Every building and entrance: Satamaradankatu 5, Aleksis Kiven katu 3–9 and Fleminginkatu 27',
+    find: 'Satamaradankatu 5, Helsinki', r: 250, cover: 'every Nordea building, from Fleminginkatu to Kustaankatu', spots: DEFAULT_SPOTS },
+  // Finland
+  { id: 'fi-aleksanterinkatu', c: 'FI', name: 'Nordea Aleksanterinkatu', city: 'Helsinki', addr: 'Aleksanterinkatu 36 B, 00100 Helsinki',
+    wizSub: 'Aleksanterinkatu 36 B, the old bank building by Senate Square',
+    find: 'Aleksanterinkatu 36 B, Helsinki', r: 150, cover: 'the whole block, also the door on Unioninkatu',
+    spots: [{ name: 'Aleksanterinkatu 36 B', lat: 60.168884, lng: 24.948517 }] },
+  { id: 'fi-oulu-kirkkokatu', c: 'FI', name: 'Nordea Kirkkokatu', city: 'Oulu', addr: 'Kirkkokatu 6, 90100 Oulu',
+    find: 'Kirkkokatu 6, Oulu', r: 150, cover: 'the whole building and its entrances',
+    spots: [{ name: 'Kirkkokatu 6, Oulu', lat: 65.0135, lng: 25.4717 }] },                       // estimate
+  { id: 'fi-oulu-peltola', c: 'FI', name: 'Nordea Technopolis Peltola', city: 'Oulu', addr: 'Yrttipellontie 6, 90230 Oulu',
+    find: 'Yrttipellontie 6, Oulu', r: 150, cover: 'the whole Technopolis building and the car park next to it',
+    spots: [{ name: 'Yrttipellontie 6, Oulu', lat: 65.0135, lng: 25.51032 }] },                  // estimate
+  // Sweden
+  { id: 'se-hm', c: 'SE', name: 'Nordea H and M buildings', city: 'Stockholm', addr: 'Smålandsgatan 17, 111 46 Stockholm', multi: 1,
+    wizName: 'Nordea H and M buildings, Stockholm city', wizSub: 'Smålandsgatan 17, between Hamngatan and Mäster Samuelsgatan',
+    find: 'Smålandsgatan 17, Stockholm', r: 150, cover: 'both buildings, from Hamngatan to Mäster Samuelsgatan',
+    spots: [{ name: 'H building (Hamngatan)', lat: 59.333164, lng: 18.070726 }, { name: 'M building (Mäster Samuelsgatan)', lat: 59.3339, lng: 18.0705 }] },
+  { id: 'se-lindhagen', c: 'SE', name: 'Nordea Lindhagen', city: 'Stockholm', addr: 'Lindhagensgatan 112, 112 51 Stockholm',
+    find: 'Lindhagensgatan 112, Stockholm', r: 150, cover: 'the whole Lindhagen building and its entrances',
+    spots: [{ name: 'Lindhagen', lat: 59.3363, lng: 18.0112 }] },
+  { id: 'se-tennet', c: 'SE', name: 'Nordea Tennet', city: 'Gothenburg', addr: 'Kilsgatan 4, 411 04 Göteborg',
+    find: 'Kilsgatan 4, Göteborg', r: 150, cover: 'the whole Tennet building and its entrances',
+    spots: [{ name: 'Tennet', lat: 57.7146, lng: 11.9729 }] },
+  { id: 'se-johanna', c: 'SE', name: 'Nordea Kvarteret Johanna', city: 'Gothenburg', addr: 'Södra Hamngatan 47, 411 06 Göteborg',
+    wizSub: 'Södra Hamngatan 47, Nordea’s new Gothenburg office',
+    find: 'Södra Hamngatan 47, Göteborg', r: 150, cover: 'the whole Kvarteret Johanna block',
+    spots: [{ name: 'Kvarteret Johanna', lat: 57.7066337, lng: 11.9705631 }] },
+  { id: 'se-malmo', c: 'SE', name: 'Nordea Carlsgatan', city: 'Malmö', addr: 'Carlsgatan 6, 211 20 Malmö',
+    find: 'Carlsgatan 6, Malmö', r: 150, cover: 'the whole building and its entrances',
+    spots: [{ name: 'Carlsgatan, Malmö', lat: 55.61063, lng: 12.9995 }] },
+  // Denmark
+  { id: 'dk-metro', c: 'DK', name: 'Nordea Metro', city: 'Copenhagen', addr: 'Grønjordsvej 10, 2300 København S',
+    wizSub: 'Grønjordsvej 10, Ørestad, next to DR Byen station',
+    find: 'Grønjordsvej 10, København', r: 150, cover: 'the whole Metro building and its entrances',
+    spots: [{ name: 'Metro', lat: 55.65537, lng: 12.59183 }] },
+  { id: 'dk-hermes', c: 'DK', name: 'Nordea Hermes Hus', city: 'Taastrup', addr: 'Helgeshøj Allé 33, 2630 Taastrup',
+    wizSub: 'Helgeshøj Allé 33 and 67, both ends of the building',
+    find: 'Helgeshøj Allé 33, Taastrup', r: 200, cover: 'both ends of Hermes Hus, numbers 33 and 67',
+    spots: [{ name: 'Hermes Hus (33)', lat: 55.65738, lng: 12.28049 }, { name: 'Hermes Hus (67)', lat: 55.65759, lng: 12.27841 }] },
+  { id: 'dk-christiansbro', c: 'DK', name: 'Nordea Christiansbro', city: 'Copenhagen', addr: 'Nicolai Eigtveds Gade 8, 1402 København K',
+    find: 'Nicolai Eigtveds Gade 8, København', r: 150, cover: 'the whole building and its entrances',
+    spots: [{ name: 'Christiansbro', lat: 55.67279, lng: 12.58644 }] }
+];
+function sameSpot(a, b) { return Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lng - b.lng) < 1e-6; }
+function officeById(id) { for (var i = 0; i < OFFICES.length; i++) if (OFFICES[i].id === id) return OFFICES[i]; return null; }
+function officeSpots(o) { return o.spots.map(function (x) { return { name: x.name, lat: x.lat, lng: x.lng }; }); }
+function officeOf(x) { for (var i = 0; i < OFFICES.length; i++) if (OFFICES[i].spots.some(function (y) { return sameSpot(x, y); })) return OFFICES[i]; return null; }
+function hasOffice(o, list) { list = list || S().spots; return o.spots.every(function (y) { return list.some(function (x) { return sameSpot(x, y); }); }); }
+function myOffices(list) {
+  list = list || S().spots;
+  var seen = {}, out = [];
+  list.forEach(function (x) { var o = officeOf(x); if (o && !seen[o.id] && hasOffice(o, list)) { seen[o.id] = 1; out.push(o); } });
+  return out;
+}
+function mainOffice() { return myOffices()[0] || null; }
+function addOffice(o) { if (!hasOffice(o)) S().spots = S().spots.filter(function (x) { return officeOf(x) !== o; }).concat(officeSpots(o)); }
+function dropOffice(o) { S().spots = S().spots.filter(function (x) { return officeOf(x) !== o; }); }
+function CTRY() { return COUNTRIES[(typeof state !== 'undefined' && state && state.settings && state.settings.country) || 'FI'] || COUNTRIES.FI; }
 function defaults() {
+  var gc = guessCountry(), first = OFFICES.filter(function (o) { return o.c === gc; })[0] || OFFICES[0];
   return {
     v: 1, days: {}, noAuto: null, setup: false, wiz: 0, remoteAfter: 0, short: {}, shortNo: {},
-    settings: { target: 60, period: 'month', radius: 200, eves: true, prefer: [2, 3, 4], spots: DEFAULT_SPOTS.map(function (s) { return { name: s.name, lat: s.lat, lng: s.lng }; }), autoLoc: false, name: '', link: '', phoneMode: 'auto', quick: false },
+    settings: { target: 60, period: 'month', radius: 200, eves: true, prefer: [2, 3, 4], country: gc, spots: first.spots.map(function (s) { return { name: s.name, lat: s.lat, lng: s.lng }; }), autoLoc: false, name: '', link: '', phoneMode: 'auto', quick: false },
     ui: { simMode: 'wfh', hideInstall: false, wxGps: false, iosv: '', phoneV: 0, news: 0, resume: null, tour: 0, area: 0 }
   };
 }
@@ -762,7 +837,7 @@ function haversine(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 
-/* ============ Finnish holidays ============ */
+/* ============ public holidays (Finland, Sweden, Denmark) ============ */
 function easter(y) {   // Anonymous Gregorian algorithm
   var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
   var f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
@@ -772,11 +847,48 @@ function easter(y) {   // Anonymous Gregorian algorithm
 }
 function firstOnOrAfter(d, wd) { var x = d; while (wdOf(x) !== wd) x = addD(x, 1); return x; }
 var holCache = {};
-function holidaysFor(y, eves) {
-  var ck = y + ':' + (eves ? 1 : 0);
+// each entry: date, local name, English name, true = a usual day off rather than a public holiday (the "eves" switch)
+function holidaysFor(y, eves, c) {
+  c = COUNTRIES[c] ? c : 'FI';
+  var ck = y + ':' + (eves ? 1 : 0) + ':' + c;
   if (holCache[ck]) return holCache[ck];
-  var E = easter(y), mids = firstOnOrAfter(new Date(y, 5, 19), 5);
-  var list = [
+  var E = easter(y), mids = firstOnOrAfter(new Date(y, 5, 19), 5), list;
+  if (c === 'SE') list = [
+    [new Date(y, 0, 1), 'Nyårsdagen', "New Year's Day"],
+    [new Date(y, 0, 6), 'Trettondedag jul', 'Epiphany'],
+    [addD(E, -2), 'Långfredagen', 'Good Friday'],
+    [E, 'Påskdagen', 'Easter Sunday'],
+    [addD(E, 1), 'Annandag påsk', 'Easter Monday'],
+    [new Date(y, 4, 1), 'Första maj', 'May Day'],
+    [addD(E, 39), 'Kristi himmelsfärdsdag', 'Ascension Day'],
+    [addD(E, 49), 'Pingstdagen', 'Whit Sunday'],
+    [new Date(y, 5, 6), 'Sveriges nationaldag', 'National Day'],
+    [mids, 'Midsommarafton', 'Midsummer Eve', true],
+    [addD(mids, 1), 'Midsommardagen', 'Midsummer Day'],
+    [firstOnOrAfter(new Date(y, 9, 31), 6), 'Alla helgons dag', "All Saints' Day"],
+    [new Date(y, 11, 24), 'Julafton', 'Christmas Eve', true],
+    [new Date(y, 11, 25), 'Juldagen', 'Christmas Day'],
+    [new Date(y, 11, 26), 'Annandag jul', 'Boxing Day'],
+    [new Date(y, 11, 31), 'Nyårsafton', "New Year's Eve", true]
+  ];
+  else if (c === 'DK') list = [
+    [new Date(y, 0, 1), 'Nytårsdag', "New Year's Day"],
+    [addD(E, -3), 'Skærtorsdag', 'Maundy Thursday'],
+    [addD(E, -2), 'Langfredag', 'Good Friday'],
+    [E, 'Påskedag', 'Easter Sunday'],
+    [addD(E, 1), '2. påskedag', 'Easter Monday'],
+    y < 2024 ? [addD(E, 26), 'Store bededag', 'Great Prayer Day'] : null,
+    [addD(E, 39), 'Kristi himmelfartsdag', 'Ascension Day'],
+    [addD(E, 40), 'Fredag efter Kristi himmelfart', 'Friday after Ascension', true],
+    [addD(E, 49), 'Pinsedag', 'Whit Sunday'],
+    [addD(E, 50), '2. pinsedag', 'Whit Monday'],
+    [new Date(y, 5, 5), 'Grundlovsdag', 'Constitution Day', true],
+    [new Date(y, 11, 24), 'Juleaftensdag', 'Christmas Eve', true],
+    [new Date(y, 11, 25), 'Juledag', 'Christmas Day'],
+    [new Date(y, 11, 26), '2. juledag', 'Boxing Day'],
+    [new Date(y, 11, 31), 'Nytårsaftensdag', "New Year's Eve", true]
+  ].filter(Boolean);
+  else list = [
     [new Date(y, 0, 1), 'Uudenvuodenpäivä', "New Year's Day"],
     [new Date(y, 0, 6), 'Loppiainen', 'Epiphany'],
     [addD(E, -2), 'Pitkäperjantai', 'Good Friday'],
@@ -794,11 +906,12 @@ function holidaysFor(y, eves) {
     [new Date(y, 11, 26), 'Tapaninpäivä', "St Stephen's Day"]
   ];
   var map = {};
-  list.forEach(function (h) { if (h[3] && !eves) return; map[K(h[0])] = { fi: h[1], en: h[2], eve: !!h[3] }; });
+  // two entries on one date (e.g. Midsummer Eve and a fixed holiday): keep the public holiday
+  list.forEach(function (h) { if (h[3] && !eves) return; var k = K(h[0]); if (map[k] && !map[k].eve) return; map[k] = { fi: h[1], en: h[2], eve: !!h[3] }; });   // fi = the local name
   holCache[ck] = map;
   return map;
 }
-function holidayOn(d) { return holidaysFor(d.getFullYear(), state.settings.eves)[K(d)] || null; }
+function holidayOn(d) { return holidaysFor(d.getFullYear(), state.settings.eves, state.settings.country)[K(d)] || null; }
 
 /* ============ state ============ */
 function normalize(s) {
@@ -820,10 +933,11 @@ function normalize(s) {
     if (['month', 'quarter', 'year'].indexOf(t.period) >= 0) out.settings.period = t.period;
     if (isFinite(t.radius)) out.settings.radius = clamp(Math.round(t.radius), 50, 1000);
     if (typeof t.eves === 'boolean') out.settings.eves = t.eves;
+    out.settings.country = COUNTRIES[t.country] ? t.country : 'FI';
     if (Array.isArray(t.prefer)) out.settings.prefer = t.prefer.filter(function (n) { return n >= 1 && n <= 5; }).sort();
     if (Array.isArray(t.spots)) {
       var sp = t.spots.filter(function (x) { return x && isFinite(x.lat) && isFinite(x.lng) && Math.abs(x.lat) <= 90 && Math.abs(x.lng) <= 180; })
-        .slice(0, 12).map(function (x) { return { name: String(x.name || 'Office').slice(0, 60), lat: +x.lat, lng: +x.lng }; });
+        .slice(0, 30).map(function (x) { return { name: String(x.name || 'Office').slice(0, 60), lat: +x.lat, lng: +x.lng }; });
       out.settings.spots = sameSpots(sp, OLD_SPOTS) ? campusSpots() : sp;
     }
     if (typeof t.autoLoc === 'boolean') out.settings.autoLoc = t.autoLoc;
@@ -983,7 +1097,7 @@ function sunTimes(date, lat, lng) {   // compact SunCalc-style sunrise/sunset
   function toDate(j) { return new Date((j + 0.5 - J1970) * dayMs); }
   return { rise: toDate(Jrise), set: toDate(Jset) };
 }
-function skyPlace() { return (typeof wx !== 'undefined' && wx && isNum(wx.lat)) ? [wx.lat, wx.lng] : [OFFICE_LAT, OFFICE_LNG]; }
+function skyPlace() { var sp = state && S().spots[0]; return (typeof wx !== 'undefined' && wx && isNum(wx.lat)) ? [wx.lat, wx.lng] : sp ? [sp.lat, sp.lng] : [CTRY().lat, CTRY().lng]; }
 function sunUp(now) {
   var pl = skyPlace(), t = sunTimes(now, pl[0], pl[1]);
   if (!t) return now.getMonth() >= 3 && now.getMonth() <= 8;
@@ -1438,7 +1552,7 @@ function wxPlace() {   // the best place we know right now, without waiting
   if (wx.pin && Math.abs(now - wx.pin.at) < 15 * 6e4) return { lat: wx.pin.lat, lng: wx.pin.lng, src: 'gps' };
   if (wx.pin && Math.abs(now - wx.pin.at) < 14 * 864e5) return { lat: wx.pin.lat, lng: wx.pin.lng, src: 'saved' };
   if (sp) return { lat: r3(sp.lat), lng: r3(sp.lng), src: 'office' };
-  return { lat: 60.17, lng: 24.94, src: 'city' };
+  return { lat: CTRY().lat, lng: CTRY().lng, src: 'city' };
 }
 function geoPerm() {
   if (perm) return Promise.resolve(perm);
@@ -1661,7 +1775,7 @@ function wxWhereText() {
     if (atWork) return 'At your office';
     return wx.src === 'gps' ? 'Right where you are' : 'Where you were last';
   }
-  return wx.src === 'office' ? 'At your office' : 'Helsinki';
+  return wx.src === 'office' ? 'At your office' : CTRY().city;
 }
 function openWeather() {
   var d = wxCur(), now = new Date();
@@ -2091,22 +2205,24 @@ function openSettings() {
   h += '<div class="set-group"><div class="set-label">Count the target per</div><div class="chips">' + periods.map(function (p) { return '<button class="chip" data-act="period" data-v="' + p[0] + '" aria-pressed="' + (s.period === p[0]) + '">' + p[1] + '</button>'; }).join('') + '</div></div>';
   h += '<div class="set-group"><div class="set-label">Days you like to go in (used for suggestions)</div><div class="chips">' + [1, 2, 3, 4, 5].map(function (n) { return '<button class="chip" data-act="pref" data-v="' + n + '" aria-pressed="' + (s.prefer.indexOf(n) >= 0) + '" aria-label="' + WD_LONG[n - 1] + '">' + WD_LONG[n - 1].slice(0, 3) + '</button>'; }).join('') + '</div></div>';
   h += '<div class="set-group"><div class="set-label">Leave and vacations</div>' + leaveListHtml('') + '<button class="btn wide" data-act="leaveAdd">' + ICON.sun + 'Add leave</button></div>';
-  h += '<div class="set-group"><div class="set-label">Holidays</div><div class="set-row"><span>Midsummer Eve and Christmas Eve are days off</span><button class="switch" role="switch" data-act="eves" aria-checked="' + s.eves + '" aria-label="Midsummer Eve and Christmas Eve are days off"></button></div></div>';
-  var campus = hasCampus(s.spots);
-  h += '<div class="set-group"><div class="set-label">Your office</div><div class="chips">' + radii.map(function (r) { return '<button class="chip" data-act="radius" data-v="' + r + '" aria-pressed="' + (s.radius === r) + '">' + r + ' m</button>'; }).join('') + '</div>';
-  h += '<p class="sheet-foot" style="margin-top:6px">A day counts when you’re this close to ' + (campus ? 'any campus building' : 'your office') + '.</p>';
-  if (campus) {
-    var cd = loc.pos ? Math.min.apply(null, DEFAULT_SPOTS.map(function (x) { return haversine(loc.pos.lat, loc.pos.lng, x.lat, x.lng); })) : null;
-    h += '<div class="spot"><div><div class="spot-name">Nordea Vallila campus</div><div class="spot-sub">' + CAMPUS_ADDR + (cd !== null ? '. ' + fmtDist(cd) + ' from you' : '') + '</div></div><button class="link" data-act="campusDel">Remove</button></div>';
-  }
+  h += '<div class="set-group"><div class="set-label">Country</div><div class="chips">' + CTRY_ORDER.map(function (c) { return '<button class="chip" data-act="country" data-v="' + c + '" aria-pressed="' + (s.country === c) + '">' + COUNTRIES[c].name + '</button>'; }).join('') + '</div><p class="sheet-foot" style="margin-top:6px">Sets the public holidays and the Nordea offices you can pick.</p></div>';
+  h += '<div class="set-group"><div class="set-label">Holidays</div><div class="set-row"><span>' + CTRY().eves + ' are days off</span><button class="switch" role="switch" data-act="eves" aria-checked="' + s.eves + '" aria-label="' + CTRY().eves + ' are days off"></button></div></div>';
+  var mine = myOffices(s.spots);
+  h += '<div class="set-group"><div class="set-label">' + (mine.length > 1 ? 'Your offices' : 'Your office') + '</div><div class="chips">' + radii.map(function (r) { return '<button class="chip" data-act="radius" data-v="' + r + '" aria-pressed="' + (s.radius === r) + '">' + r + ' m</button>'; }).join('') + '</div>';
+  h += '<p class="sheet-foot" style="margin-top:6px">A day counts when you’re this close to ' + (mine.length === 1 && mine[0].campus ? 'any campus building' : mine.length ? 'any of your Nordea offices' : 'your office') + '.</p>';
+  mine.forEach(function (o) {
+    var cd = loc.pos ? Math.min.apply(null, o.spots.map(function (x) { return haversine(loc.pos.lat, loc.pos.lng, x.lat, x.lng); })) : null;
+    h += '<div class="spot"><div><div class="spot-name">' + esc(o.name) + '</div><div class="spot-sub">' + esc(o.addr) + (cd !== null ? '. ' + fmtDist(cd) + ' from you' : '') + '</div></div><button class="link" data-act="officeDel" data-o="' + o.id + '">Remove</button></div>';
+  });
   h += s.spots.map(function (sp, idx) {
-    if (campus && isCampusSpot(sp)) return '';
+    var so = officeOf(sp);
+    if (so && hasOffice(so, s.spots)) return '';
     var dist = loc.pos ? fmtDist(haversine(loc.pos.lat, loc.pos.lng, sp.lat, sp.lng)) + ' from you' : sp.lat.toFixed(5) + ', ' + sp.lng.toFixed(5);
     return '<div class="spot"><div><div class="spot-name">' + esc(sp.name) + '</div><div class="spot-sub">' + dist + '</div></div>' + '<button class="link" data-act="spotDel" data-i="' + idx + '">Remove</button>' + '</div>';
   }).join('');
-  if (!s.spots.length) h += '<p class="sheet-foot">No office set yet. Add it when you’re there, or pick the Vallila campus.</p>';
+  if (!s.spots.length) h += '<p class="sheet-foot">No office set yet. Pick a Nordea office, or add it when you’re there.</p>';
+  h += '<button class="btn wide" data-act="offices">' + ICON.building + (mine.length ? 'Add another Nordea office' : 'Pick a Nordea office') + '</button>';
   if (GEO_OK) h += '<button class="btn wide" data-act="spotAdd">' + ICON.pin + 'Add where I am now</button>';
-  if (!campus) h += '<button class="btn wide" data-act="useVallila">Use the Nordea Vallila campus</button>';
   if (GEO_OK) h += '<div class="set-row" style="margin-top:8px"><span>Also check my location when the app is open</span><button class="switch" role="switch" data-act="locToggle" aria-checked="' + s.autoLoc + '" aria-label="Check my location when the app is open"></button></div>';
   h += '</div>';
   var photo = getPhoto();
@@ -2123,11 +2239,11 @@ function openHelp() {
   h += '<h4>Automatic check-in</h4><p>No web app can watch your location in the background, on any phone. So your phone’s own automation does it, even when this app is closed. When you arrive, it tells your private link. ' + (S().quick ? 'Every arrival counts, even a quick one.' : 'The day counts after 5 minutes at the office, so walking past doesn’t count.') + ' You get at most one Office Days message a day. On iPhone, Shortcuts may also show its own small banner when the automation runs. That’s normal.</p>';
   h += FRAMED ? '<p>This preview runs inside Claude, which blocks it. Put your own copy of the app online (GitHub Pages is free), open that link, and follow the start screens.</p>' : '<p><button class="btn" data-act="wizAuto">' + (S().link ? 'Show the setup steps' : 'Set it up') + '</button></p>';
   if (!FRAMED) h += '<h4>Quick visits</h4><p>Popped in for a minute to tap your card? A visit under 5 minutes looks like walking past, so it doesn’t count by itself. The app asks you about it on the Today card. You can also open the app while you’re there, or turn on “Count quick visits too” in Settings.</p>';
-  h += '<h4>Just open the app</h4><p>At the office, open Office Days. It checks that you’re within ' + S().radius + ' m of ' + (hasCampus() ? 'any Nordea campus building (' + CAMPUS_ADDR + ')' : 'your office') + ' and marks today right away. Any entrance works.</p>';
+  h += '<h4>Just open the app</h4><p>At the office, open Office Days. It checks that you’re within ' + S().radius + ' m of ' + (myOffices().length ? (myOffices().length === 1 && myOffices()[0].campus ? 'any Nordea campus building (' + CAMPUS_ADDR + ')' : 'any of your Nordea offices (' + myOffices().map(function (o) { return o.name + ', ' + o.city; }).join('; ') + ')') : 'your office') + ' and marks today right away. Any entrance works.</p>';
   if (!FRAMED) h += '<h4>Weather</h4><p>The picture at the top shows the weather where you are right now: sun, clouds, rain, sleet, snow, fog, evening or night. Tap the temperature for details. Your location is rounded to about 100 m and only used to look up the weather.</p>';
   h += '<h4>Add days you missed</h4><p>Tap any day in the calendar and choose “I was in the office”. To fix many days at once, tap “Mark several days”, then tap each day.</p>';
   h += '<h4>Location is blocked or keeps asking</h4><p>iPhone: Settings › Privacy & Security › Location Services › Safari Websites › While Using the App, with Precise Location on. Android: allow location for Chrome.</p>';
-  h += '<h4>How the target is counted</h4><p>Working days are Monday to Friday, minus Finnish public holidays' + (S().eves ? ', Midsummer Eve and Christmas Eve' : '') + ', minus your leave days. The target is ' + S().target + '% of them, rounded down to a whole day. For example, ' + S().target + '% of 21 days is ' + String(Math.round(21 * S().target / 10) / 10) + ', so you need ' + tgt(21) + '.</p><p>After 5 pm, today no longer counts as a day left, unless you were in the office.</p>';
+  h += '<h4>How the target is counted</h4><p>Working days are Monday to Friday, minus ' + CTRY().adj + ' public holidays' + (S().eves ? ', ' + CTRY().eves : '') + ', minus your leave days. The target is ' + S().target + '% of them, rounded down to a whole day. For example, ' + S().target + '% of 21 days is ' + String(Math.round(21 * S().target / 10) / 10) + ', so you need ' + tgt(21) + '.</p><p>After 5 pm, today no longer counts as a day left, unless you were in the office.</p>';
   h += '<h4>Leave, sick days and vacations</h4><p>One day: tap it in the calendar and choose “Leave or sick day”. Several days, like a vacation: tap “Add leave” under the calendar and pick the first and the last day. Weekends and holidays are skipped.</p><p>Leave days don’t count as working days, so you need fewer office days.</p>';
   if (needInstall() || deferredPrompt) h += '<h4>Add it to your Home Screen</h4><p>It then opens like a normal app.</p><p><button class="btn" data-act="install">' + ICON.download + 'Show me how</button></p>';
   h += '<h4>Only a reminder</h4><p>Prefer to count days yourself? In the setup, pick “Just remind me”. You get one notification when you arrive. Open the app and it marks today by itself.</p>';
@@ -2258,6 +2374,19 @@ function guideHtml(kind) {
   return '<div class="ig">' + pics.map(function (svg, i) {
     return '<div class="ig-row">' + svg + '<div class="ig-text"><span class="ig-num">' + (i + 1) + '</span><div>' + text[i] + '</div></div></div>';
   }).join('') + '</div>';
+}
+
+/* ============ Nordea offices ============ */
+function openOffices() {
+  var c = S().country, order = [c].concat(CTRY_ORDER.filter(function (x) { return x !== c; }));
+  var h = head('Nordea offices', 'Tap every office you go to. A day counts at any of them.');
+  order.forEach(function (cc) {
+    h += '<div class="set-group"><div class="set-label">' + COUNTRIES[cc].name + '</div>' + OFFICES.filter(function (o) { return o.c === cc; }).map(function (o) {
+      return '<button class="opt" data-act="officeToggle" data-o="' + o.id + '" aria-pressed="' + hasOffice(o) + '"><span class="ic">' + ICON.building + '</span><span>' + esc(o.name + ', ' + o.city) + '<small>' + esc(o.addr) + '</small></span></button>';
+    }).join('') + '</div>';
+  });
+  h += '<p class="sheet-foot">Nordea counts a day at any of its offices. The app counts the ones you tap here.</p>';
+  openSheet('offices', h);
 }
 
 /* ============ leave for a date range ============ */
@@ -2547,7 +2676,7 @@ function openWiz(step, single, flow, at) {
   wiz.mode = S().phoneMode === 'notify' ? 'notify' : 'auto';
   wiz.g = { i: 0, all: false }; wiz.fixNew = false;
   if (at) { wiz.g = { i: at.i || 0, all: !!at.a }; wiz.mode = at.m; wiz.os = at.o; wiz.fixNew = !!at.x; }
-  wiz.other = !hasCampus();
+  wiz.other = !myOffices().length;
   closeSheet();
   $('#wiz').hidden = false; document.body.classList.add('lock');
   renderWiz();
@@ -2571,7 +2700,7 @@ function finishWiz() {
 }
 function copyRow(text) { return '<div class="copyrow"><code>' + esc(text) + '</code><button data-act="copy" data-text="' + esc(text) + '">Copy</button></div>'; }
 function chip(t) { return '<button class="code-chip" data-act="copy" data-text="' + esc(t) + '" aria-label="Copy ' + esc(t) + '">' + esc(t) + '</button>'; }
-function officeTerm() { return hasCampus() ? chip('Satamaradankatu 5, Helsinki') : 'your office address'; }
+function officeTerm() { var o = mainOffice(); return o ? chip(o.find) : 'your office address'; }
 function B(t) { return '<b>' + t + '</b>'; }
 var FI = (function () {
   var o = function (d, px) { return '<svg viewBox="0 0 24 24" width="' + (px || 22) + '" height="' + (px || 22) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
@@ -2597,17 +2726,17 @@ var FI = (function () {
 function feat(icon, title, text) { return '<li><span class="fi">' + icon + '</span><div><b>' + title + '</b><span class="ft">' + text + '</span></div></li>'; }
 // everything the app can do: shown on the last start screen and from Help
 function featList() {
-  var campus = hasCampus(), notify = S().phoneMode === 'notify';
+  var campus = myOffices().length > 0, notify = S().phoneMode === 'notify';
   var grp = function (label, items) { return '<p class="feat-h">' + label + '</p><ul class="feat feat-all">' + items.join('') + '</ul>'; };
   return grp('Logging days', [
     feat(FI.arrive, notify ? 'A reminder when you arrive' : 'Logs office days for you',
       (FRAMED ? 'In your own copy of the app, your phone notices when you arrive' : notify ? 'Your phone tells you when you get to the office' : 'Your phone notices when you arrive') +
-      (campus ? ', at any Nordea building.' : '.') + (notify ? '' : ' Walking past doesn’t count.')),
+      (campus ? ', at any of your Nordea offices.' : '.') + (notify ? '' : ' Walking past doesn’t count.')),
     feat(FI.phone, 'Open the app at the office', 'It marks today by itself' + (campus ? ', whichever entrance you use.' : '.')),
     FRAMED || notify ? '' : feat(FI.card, 'Quick visits', 'Popped in just to tap your card? The app asks if it counts.')
   ]) + grp('Planning', [
     feat(FI.goal, 'See where you stand', 'How many office days you still need, and how many you can skip.'),
-    feat(FI.plan, 'A plan for every week', 'Suggested office days that skip Finnish holidays. Tap a day to plan it.'),
+    feat(FI.plan, 'A plan for every week', 'Suggested office days that skip ' + CTRY().adj + ' holidays. Tap a day to plan it.'),
     feat(FI.sun, 'Leave and vacations', 'Add one day off or a whole vacation. Your target goes down.'),
     feat(FI.whatif, 'What if I skip days?', 'Check if you still reach your target with days at home or on leave.'),
     feat(FI.fix, 'Fix any day', 'Tap a day in the calendar, or mark several days at once.')
@@ -2685,9 +2814,9 @@ function i26Trigger(what, place) {
 var ADD26 = 'Tap ' + B('Search Actions') + ' at the bottom', ADD27 = 'Tap the search bar at the bottom (' + B('Search Actions') + ')';
 // one circle around the whole campus: Satamaradankatu 5 is in the middle, the far buildings are about 200 m away
 function circleStep(what) {
-  var c = hasCampus();
-  return { t: c ? 'Make the circle cover the whole campus' : 'Make the circle cover your building',
-    d: 'Drag the dot on the edge of the blue circle outwards until ' + (c ? 'it covers every Nordea building, from ' + B('Fleminginkatu') + ' to ' + B('Kustaankatu') + '. That’s about 250 m, so any entrance counts.' : 'it covers your whole building and its entrances.') +
+  var o = mainOffice();
+  return { t: o && o.campus ? 'Make the circle cover the whole campus' : o && o.multi ? 'Make the circle cover every building' : 'Make the circle cover your building',
+    d: 'Drag the dot on the edge of the blue circle outwards until ' + (o ? 'it covers ' + o.cover + '. That’s about ' + o.r + ' m, so any entrance counts.' : 'it covers your whole building and its entrances.') +
       (what === 'Leave' ? ' Make it the same size as for arriving.' : '') + ' Then tap ' + B('✓') + ' at the top right (some iPhones say ' + B('Done') + ').' };
 }
 // for phones set up before version 1: make the existing circles bigger
@@ -2752,12 +2881,12 @@ function i27Fix() {
 }
 // Android: MacroDroid
 function anArrive(url, place) {
-  var c = hasCampus();
+  var c = mainOffice();
   return [
     { t: 'Install ' + B('MacroDroid'), d: 'It’s free on Google Play. Open it and tap ' + B('Add Macro') + '.' },
     { t: 'Add the trigger', d: 'Tap ' + B('+') + ' next to ' + B('Triggers') + ' and search ' + chip('Geofence') + '. Pick ' + B('Geofence Trigger') + ' (not Location Trigger), then ' + B('Area Entered') + '.' },
     { t: 'Make your office zone', d: 'Tap ' + B('Select Zone') + ' or ' + B('+') + ' to add a zone. Search ' + place + ' on the map and name the zone ' + chip('Office') + '.' },
-    { t: 'Set the size', d: c ? 'Set the radius to ' + B('250 m') + ': drag the slider, or tap the number. Then every Nordea building is inside, from Fleminginkatu to Kustaankatu. Save, then tap ' + B('OK') + '.'
+    { t: 'Set the size', d: c ? 'Set the radius to ' + B(c.r + ' m') + ': drag the slider, or tap the number. That covers ' + c.cover + '. Save, then tap ' + B('OK') + '.'
         : 'Set the radius to about ' + B('150 m') + ', so your whole building is inside. Save, then tap ' + B('OK') + '.' },
     { t: 'Add your link', d: 'Tap ' + B('+') + ' next to ' + B('Actions') + ' and search ' + chip('HTTP Request') + '. Set the method to ' + B('GET') + ' and paste this link in the URL box:', x: copyRow(url) },
     { t: 'Tick two boxes', d: 'In the same HTTP Request, tick ' + B('Follow redirects') + ' and ' + B('Block next actions until complete') + '. Without them, the check below never sees the answer.' },
@@ -2850,7 +2979,7 @@ function renderWiz() {
       body = '<p class="wiz-kicker">Welcome to</p><h2 id="wizTitle">Office Days</h2><ul class="feat">' +
         feat(FI.arrive, 'Counts office days for you', 'Your phone notices when you get to the office. Walking past doesn’t count.') +
         feat(FI.goal, 'Always know where you stand', 'See how many days you still need for your ' + s.target + '% target.') +
-        feat(FI.plan, 'A plan for the weeks ahead', 'Suggested office days that skip Finnish holidays.') +
+        feat(FI.plan, 'A plan for the weeks ahead', 'Suggested office days that skip public holidays.') +
         feat(FI.lock, 'Private by design', 'Your days stay on your phone. Only you see them.') + '</ul>';
       foot = next(wiz.flow === 'tour' ? 'Close' : 'Get started');
       break;
@@ -2888,8 +3017,11 @@ function renderWiz() {
       foot = back + next(name ? 'Next' : 'Skip');
       break;
     case 'office':
-      body = '<h2 id="wizTitle">Where’s your office?</h2><p class="wiz-lead">Days count when you’re within ' + s.radius + ' m of it, whichever entrance you use.</p>' +
-        '<button class="opt" data-act="wOffice" data-v="vallila" aria-pressed="' + !wiz.other + '"><span class="ic">' + ICON.building + '</span><span>Nordea Vallila campus, Helsinki<small>Every building and entrance: Satamaradankatu 5, Aleksis Kiven katu 3–9 and Fleminginkatu 27</small></span></button>' +
+      body = '<h2 id="wizTitle">Where’s your office?</h2><p class="wiz-lead">Pick every Nordea office you go to. Days count when you’re within ' + s.radius + ' m of any of them, whichever entrance you use.</p>' +
+        '<div class="seg three" role="group" aria-label="Country" style="margin-bottom:4px">' + CTRY_ORDER.map(function (c) { return '<button data-act="wCountry" data-v="' + c + '" aria-pressed="' + (s.country === c) + '">' + COUNTRIES[c].name + '</button>'; }).join('') + '</div>' +
+        OFFICES.filter(function (o) { return o.c === s.country; }).map(function (o) {
+          return '<button class="opt" data-act="wOffice" data-v="' + o.id + '" aria-pressed="' + (!wiz.other && hasOffice(o)) + '"><span class="ic">' + ICON.building + '</span><span>' + esc(o.wizName || o.name + ', ' + o.city) + '<small>' + esc(o.wizSub || o.addr) + '</small></span></button>';
+        }).join('') +
         '<button class="opt" data-act="wOffice" data-v="other" aria-pressed="' + wiz.other + '"><span class="ic">' + ICON.pin + '</span><span>Somewhere else<small>Save it with your phone’s location</small></span></button>';
       if (wiz.other) body += s.spots.length ? '<p class="wiz-small">Saved: ' + esc(s.spots.map(function (x) { return x.name; }).join(', ')) + '.</p>'
         : '<button class="btn wide" data-act="spotAdd">' + ICON.pin + 'I’m at my office now</button><p class="wiz-small">Not there now? Save it later in Settings › Your office.</p>';
@@ -2933,6 +3065,7 @@ function renderWiz() {
         ? '<h2 id="wizTitle">Get one reminder when you arrive</h2><p class="wiz-lead">At most once a day. Open Office Days and it marks today by itself.</p>'
         : '<h2 id="wizTitle">Let your phone check in</h2><p class="wiz-lead">When you arrive, your phone tells your link. ' + (s.quick ? 'Today counts as soon as you arrive.' : 'Today counts after 5 minutes there.') + '</p>') + platTabs() + gdHtml(gs);
       if (wiz.flow === 'upgrade') body += '<p class="gd-note">Delete your old office automation, so you don’t get two notifications.</p>';
+      if (myOffices().length > 1) body += '<p class="gd-note">These steps are for ' + esc(mainOffice().name + ', ' + mainOffice().city) + '. For another office, make the same automation again with its address. Opening the app there also counts.</p>';
       foot = back + next();
       break;
     case 'area':
@@ -3046,7 +3179,8 @@ function copyText(text, okMsg) {
 }
 function addSpotHere() {
   var add = function (lat, lng, acc) {
-    S().spots.push({ name: S().spots.length ? 'My office ' + (S().spots.length + 1) : 'My office', lat: +lat.toFixed(6), lng: +lng.toFixed(6) });
+    var own = S().spots.filter(function (x) { return !officeOf(x); }).length;
+    S().spots.push({ name: own ? 'My office ' + (own + 1) : 'My office', lat: +lat.toFixed(6), lng: +lng.toFixed(6) });
     save(); if (!$('#wiz').hidden) renderWiz(); else if (sheetKind === 'settings') openSettings(); else renderAll();
     toast('Saved. This is now your office location.');
     onPos({ coords: { latitude: lat, longitude: lng, accuracy: acc } });
@@ -3095,9 +3229,22 @@ document.addEventListener('click', function (e) {
     case 'markOff': markMode = false; renderAll(); break;
     case 'share': shareApp(); break;
     case 'wOffice':
-      if (b.getAttribute('data-v') === 'other') { wiz.other = true; if (hasCampus()) S().spots = S().spots.filter(function (x) { return !isCampusSpot(x); }); }
-      else { wiz.other = false; S().spots = campusSpots(); }
+      var wo = officeById(b.getAttribute('data-v'));
+      if (!wo) { wiz.other = true; S().spots = S().spots.filter(function (x) { return !officeOf(x); }); }
+      else if (wiz.other) { wiz.other = false; addOffice(wo); }
+      else if (hasOffice(wo)) { dropOffice(wo); if (!myOffices().length) wiz.other = true; }
+      else addOffice(wo);
       save(); recheck(); renderWiz(); break;
+    case 'wCountry':
+      var nc = b.getAttribute('data-v');
+      if (COUNTRIES[nc] && nc !== S().country) {
+        S().country = nc;
+        S().spots = S().spots.filter(function (x) { return !officeOf(x); });
+        var nf = OFFICES.filter(function (o) { return o.c === nc; })[0];
+        if (nf) { S().spots = officeSpots(nf).concat(S().spots); wiz.other = false; }
+        save(); recheck(); renderWiz();
+      }
+      break;
     case 'wTgt': S().target = clamp(S().target + (+b.getAttribute('data-d')), 10, 100); save(); renderWiz(); break;
     case 'wPeriod': S().period = b.getAttribute('data-v'); simK = 0; save(); renderWiz(); break;
     case 'wizNext': wizNext(); break;
@@ -3142,6 +3289,22 @@ document.addEventListener('click', function (e) {
       if (S().autoLoc) startWatch(); else { stopWatch(); loc.state = GEO_OK ? 'idle' : loc.state; }
       renderAll(); openSettings(); break;
     case 'useVallila': S().spots = campusSpots(); save(); recheck(); renderAll(); openSettings(); break;
+    case 'offices': openOffices(); break;
+    case 'officeToggle':
+      var ot = officeById(b.getAttribute('data-o'));
+      if (ot) { if (hasOffice(ot)) dropOffice(ot); else addOffice(ot); save(); recheck(); renderAll(); openOffices(); }
+      break;
+    case 'officeDel':
+      var od = officeById(b.getAttribute('data-o'));
+      if (od) { dropOffice(od); save(); recheck(); renderAll(); openSettings(); }
+      break;
+    case 'country':
+      var c2 = b.getAttribute('data-v');
+      if (COUNTRIES[c2] && c2 !== S().country) {
+        S().country = c2; save(); renderAll(); openSettings();
+        toast('Holidays now follow ' + COUNTRIES[c2].name + '.' + (myOffices().some(function (o) { return o.c === c2; }) ? '' : ' Pick your office below.'));
+      }
+      break;
     case 'campusDel': S().spots = S().spots.filter(function (x) { return !isCampusSpot(x); }); save(); recheck(); renderAll(); openSettings(); break;
     case 'setDay': setDay(b.getAttribute('data-k'), b.getAttribute('data-v')); closeSheet(); break;
     case 'checkin':
@@ -3237,7 +3400,7 @@ setInterval(function () {
 }, 60000);
 
 // for tests
-window.__OD = { easter: easter, holidaysFor: holidaysFor, computeStats: computeStats, periodOf: periodOf, suggest: suggest, perWeekText: perWeekText, whatIf: whatIf, isoWeek: isoWeek, K: K, sunTimes: sunTimes, skyPhase: skyPhase, syncRemote: syncRemote, uploadPlan: uploadPlan, openWiz: openWiz, getState: function () { return state; }, getWiz: function () { return wiz; }, startTour: startTour, getTour: function () { return tour; }, leaveRuns: leaveRuns, hasCampus: hasCampus, spots: DEFAULT_SPOTS, wxInterp: wxInterp, wxScene: wxScene, wxRefresh: wxRefresh, wxPlace: wxPlace, getWx: function () { return wx; } };
+window.__OD = { easter: easter, holidaysFor: holidaysFor, computeStats: computeStats, periodOf: periodOf, suggest: suggest, perWeekText: perWeekText, whatIf: whatIf, isoWeek: isoWeek, K: K, sunTimes: sunTimes, skyPhase: skyPhase, syncRemote: syncRemote, uploadPlan: uploadPlan, openWiz: openWiz, getState: function () { return state; }, getWiz: function () { return wiz; }, startTour: startTour, getTour: function () { return tour; }, leaveRuns: leaveRuns, hasCampus: hasCampus, spots: DEFAULT_SPOTS, offices: OFFICES, myOffices: function () { return myOffices().map(function (o) { return o.id; }); }, holidays: holidaysFor, wxInterp: wxInterp, wxScene: wxScene, wxRefresh: wxRefresh, wxPlace: wxPlace, getWx: function () { return wx; } };
 
 if (!FRAMED && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   try { var ml = document.createElement('link'); ml.rel = 'manifest'; ml.href = 'manifest.webmanifest'; document.head.appendChild(ml); } catch (e) {}
