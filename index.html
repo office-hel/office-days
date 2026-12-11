@@ -423,15 +423,6 @@ textarea{width:100%;min-height:120px;margin-top:8px;padding:12px;border-radius:1
 .tip{display:flex;gap:8px;align-items:flex-start;margin:12px 2px 0;font-size:14px;line-height:1.4;color:var(--ink-2)}
 .tip svg{flex:none;margin-top:1px;color:var(--green)}
 
-/* quick visits */
-.quick{margin:12px 0 0;padding:14px 14px 8px;border-radius:16px;background:var(--amber-soft)}
-.quick-t{display:flex;align-items:center;gap:8px;font-weight:650;font-size:16px;line-height:1.3}
-.quick-t svg{flex:none;color:var(--amber)}
-.quick-s{margin:6px 0 12px;font-size:14.5px;line-height:1.4;color:var(--ink-2)}
-.quick-b{display:flex;gap:8px}
-.qbtn{flex:1;min-height:46px;border-radius:13px;background:var(--surface);font-weight:650;font-size:15.5px;box-shadow:var(--shadow)}
-.qbtn.yes{background:var(--green);color:var(--on-green);box-shadow:none}
-.quick .link{display:block;margin:4px auto 0;font-size:14px}
 .set-sub{display:block;font-size:13px;line-height:1.35;color:var(--ink-3);margin-top:2px;font-weight:400}
 
 /* leave for a date range */
@@ -552,8 +543,7 @@ textarea{width:100%;min-height:120px;margin-top:8px;padding:12px;border-radius:1
  *
  * How it is used:
  *  - Your phone opens  URL?a=in  when you arrive at the office and  URL?a=out  when you leave.
- *    A day counts once you have been there for 5 minutes, so walking past doesn't count
- *    (unless you turned on "Count quick visits too" in the app).
+ *    A day counts once you have been there for 5 minutes, so walking past doesn't count.
  *  - With "Just remind me", your phone opens  URL?a=hi  when you arrive. That only answers.
  *  - Arrivals answer with a notification text at most once a day. After that they answer
  *    with a quiet line, and your phone only shows answers that mention the office.
@@ -590,7 +580,7 @@ function doGet(e) {
       store.setProperty('plan', JSON.stringify({
         p: dates_(p.p), o: dates_(p.o), t: Math.max(0, Number(p.t) || 0),
         tz: p.tz || Session.getScriptTimeZone(), pn: String(p.pn || 'this month').slice(0, 30),
-        ps: p.ps || '', pe: p.pe || '', n: String(p.n || '').slice(0, 40), q: String(p.q) === '1' ? 1 : 0, at: now
+        ps: p.ps || '', pe: p.pe || '', n: String(p.n || '').slice(0, 40), at: now
       }));
       return json_(p, { ok: true, v: VERSION });
     default:
@@ -607,7 +597,6 @@ function hello_(store, now, remindOnly) {
   if (said && day_(said, tz) === day && !passedBy_(store, said)) return QUIET;
   store.setProperty('said', String(now));
   if (remindOnly) return 'You’re at the office 🏢 Open Office Days and it marks today for you.';
-  if (plan && plan.q) return 'You’re at the office 🏢 Today counts as an office day.';
   return 'You’re at the office 🏢 Today counts after ' + STAY_MIN + ' minutes here. Open Office Days to count it now.';
 }
 
@@ -623,7 +612,7 @@ function stamps_(store, prefix) {
 }
 
 // Arrivals that count: the first departure after them is at least STAY_MIN minutes later
-// (or you haven't left yet, and it's been that long). With "count quick visits" every arrival counts.
+// (or you haven't left yet, and it's been that long).
 function stays_(store, now, min) {
   var outs = stamps_(store, 'o');
   return stamps_(store, 't').filter(function (t) {
@@ -652,7 +641,7 @@ function day_(ts, tz) { return Utilities.formatDate(new Date(ts), tz, 'yyyy-MM-d
 function need_(store, plan, now) {
   var seen = {}, count = 0;
   plan.o.forEach(function (d) { if (!seen[d]) { seen[d] = true; count++; } });
-  stays_(store, now, plan.q ? 0 : STAY_MIN).forEach(function (ts) {
+  stays_(store, now, STAY_MIN).forEach(function (ts) {
     if (ts <= plan.at) return;
     var d = day_(ts, plan.tz), wd = Number(Utilities.formatDate(new Date(ts), plan.tz, 'u'));
     if (seen[d] || wd > 5 || (plan.ps && d < plan.ps) || (plan.pe && d > plan.pe)) return;
@@ -704,7 +693,7 @@ var MONTHS = ['January','February','March','April','May','June','July','August',
 var MON3 = MONTHS.map(function (m) { return m.slice(0, 3); });
 var WD_LONG = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 var WD_1 = ['M','T','W','T','F','S','S'];
-var APP_VERSION = '1.4';
+var APP_VERSION = '1.5';
 var WIZ_STEPS = ['hello', 'install', 'opennow', 'name', 'office', 'target', 'auto', 'link', 'phone', 'fix', 'leave', 'remind', 'news', 'script', 'area', 'features', 'done'];
 var CUTOFF_HOUR = 17;          // after this, an unlogged today no longer counts as "left"
 var OFFICE_LAT = 60.1898, OFFICE_LNG = 24.9575;
@@ -796,8 +785,8 @@ function CTRY() { return COUNTRIES[(typeof state !== 'undefined' && state && sta
 function defaults() {
   var gc = guessCountry(), first = OFFICES.filter(function (o) { return o.c === gc; })[0] || OFFICES[0];
   return {
-    v: 1, days: {}, noAuto: null, setup: false, wiz: 0, remoteAfter: 0, short: {}, shortNo: {},
-    settings: { target: 60, period: 'month', radius: 200, eves: true, prefer: [2, 3, 4], country: gc, spots: first.spots.map(function (s) { return { name: s.name, lat: s.lat, lng: s.lng }; }), autoLoc: false, name: '', link: '', phoneMode: 'auto', quick: false },
+    v: 1, days: {}, noAuto: null, setup: false, wiz: 0, remoteAfter: 0,
+    settings: { target: 60, period: 'month', radius: 200, eves: true, prefer: [2, 3, 4], country: gc, spots: first.spots.map(function (s) { return { name: s.name, lat: s.lat, lng: s.lng }; }), autoLoc: false, name: '', link: '', phoneMode: 'auto' },
     ui: { simMode: 'wfh', hideInstall: false, wxGps: false, iosv: '', phoneV: 0, news: 0, resume: null, tour: 0, area: 0 }
   };
 }
@@ -944,19 +933,11 @@ function normalize(s) {
     if (typeof t.name === 'string') out.settings.name = t.name.replace(/[<>]/g, '').trim().slice(0, 40);
     if (typeof t.link === 'string') out.settings.link = cleanLink(t.link);
     if (t.phoneMode === 'notify' || t.phoneMode === 'auto') out.settings.phoneMode = t.phoneMode;
-    if (typeof t.quick === 'boolean') out.settings.quick = t.quick;
   }
   if (typeof s.noAuto === 'string') out.noAuto = s.noAuto;
   out.setup = s.setup === true || Object.keys(out.days).length > 0;
   if (isFinite(s.remoteAfter)) out.remoteAfter = Math.max(0, +s.remoteAfter);
-  var cut = K(addD(new Date(), -60));   // quick visits the phone saw, and the ones you said no to
-  ['short', 'shortNo'].forEach(function (f) {
-    if (s[f] && typeof s[f] === 'object') Object.keys(s[f]).forEach(function (k) {
-      var v = s[f][k];
-      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k >= cut && (f === 'shortNo' ? !!v : /^\d{2}:\d{2}$/.test(v))) out[f][k] = f === 'shortNo' ? 1 : v;
-    });
-  });
-  if (isFinite(s.wiz)) out.wiz = +s.wiz;
+  var cut = K(addD(new Date(), -60));   if (isFinite(s.wiz)) out.wiz = +s.wiz;
   if (s.ui && typeof s.ui === 'object') {
     out.ui.simMode = s.ui.simMode === 'leave' ? 'leave' : 'wfh';
     out.ui.hideInstall = !!s.ui.hideInstall;
@@ -1349,12 +1330,12 @@ function syncRemote(manual) {
     for (var j = 0; j < ins.length; j++) {
       var t0 = ins[j], left = null;
       for (var q = 0; q < outs.length; q++) if (outs[q] > t0) { left = outs[q]; break; }
-      var stay = (left !== null ? left : now) - t0, need = S().quick ? 0 : DWELL;
+      var stay = (left !== null ? left : now) - t0, need = DWELL;
       if (left === null && stay < need) { if (!remote.pending) remote.pending = t0; continue; }   // still there: decide later
       mark = Math.max(mark, t0);
       var d = new Date(t0), i = info(d), h = d.getHours();
       if (!i.working || i.st === 'office' || h < 6 || h >= 21) continue;   // weekends, holidays, leave, night
-      if (stay < need) { if (!i.st || i.st === 'plan') state.short[i.k] = hhmm(d); continue; }   // a quick visit, or walking past: ask
+      if (stay < need) continue;   // walking past doesn't count
       state.days[i.k] = { s: 'office', src: 'phone', t: hhmm(d) };
       added++;
     }
@@ -1383,7 +1364,7 @@ function uploadPlan() {
   for (var d = p.start; d <= p.end; d = addD(d, 1)) { var i = info(d); if (i.office) office.push(i.k); }
   var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
   var payload = { a: 'plan', p: st.left.filter(function (x) { return x.plan || sug[x.k]; }).map(function (x) { return x.k; }).join(','),
-    o: office.join(','), t: st.T, q: S().quick ? 1 : 0, tz: tz, pn: p.type === 'month' ? MONTHS[p.start.getMonth()] : p.name, ps: K(p.start), pe: K(p.end), n: S().name.trim() };
+    o: office.join(','), t: st.T, tz: tz, pn: p.type === 'month' ? MONTHS[p.start.getMonth()] : p.name, ps: K(p.start), pe: K(p.end), n: S().name.trim() };
   var sig = link + JSON.stringify(payload);
   if (sig === planSig) return;
   jsonp(link + '?' + qs(payload), 15000).then(function (r) { if (r && r.ok) planSig = sig; }, function () {});
@@ -1419,7 +1400,7 @@ var Cloud = {
           if (snap.exists && !self.dirty && !self.writing) {
             var incoming = normalize(snap.data());
             incoming.settings.autoLoc = state.settings.autoLoc;
-            incoming.ui = state.ui; incoming.short = state.short; incoming.shortNo = state.shortNo;
+            incoming.ui = state.ui;
             if (JSON.stringify(incoming) !== JSON.stringify(state)) {
               state = incoming;
               try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
@@ -1918,33 +1899,7 @@ function renderToday(now) {
   var tip = '';
   if (!FRAMED && GEO_OK && S().autoLoc && S().spots.length && i.working && (!i.st || i.st === 'plan') && loc.state !== 'inside' && loc.state !== 'denied')
     tip = '<p class="tip">' + FI.phoneSm + '<span>At the office? Just open Office Days. It marks today by itself.</span></p>';
-  el.innerHTML = rows + quickHtml(now) + btn + tip;
-}
-function shortPick(now) {
-  var best = null, tK = K(now), lim = K(addD(now, -14));
-  Object.keys(state.short).forEach(function (k) {
-    if (k > tK || k < lim || state.shortNo[k]) return;
-    var i = info(fromK(k));
-    if (!i.working || (i.st && i.st !== 'plan')) return;
-    if (!best || k > best) best = k;
-  });
-  return best;
-}
-function quickHtml(now) {
-  var k = shortPick(now);
-  if (!k || FRAMED) return '';
-  var when = k === K(now) ? '' : k === K(addD(now, -1)) ? 'yesterday ' : 'on ' + fmtDate(fromK(k)) + ' ';
-  return '<div class="quick" role="group" aria-label="Quick visit"><div class="quick-t">' + FI.cardSm + '<span>Quick visit ' + when + 'at ' + state.short[k] + '?</span></div>' +
-    '<p class="quick-s">Your phone saw you at the office for under 5 minutes, so it didn’t count. Was it an office day?</p>' +
-    '<div class="quick-b"><button class="qbtn yes" data-act="qYes" data-k="' + k + '">Yes, count it</button><button class="qbtn" data-act="qNo" data-k="' + k + '">No</button></div>' +
-    '<button class="link" data-act="qAlways" data-k="' + k + '">Always count quick visits</button></div>';
-}
-function quickCount(k) {
-  var i = info(fromK(k));
-  if (i.working && i.st !== 'office' && i.st !== 'leave') state.days[k] = { s: 'office', src: 'phone', t: state.short[k] || '' };
-  delete state.short[k];
-  if (k === K(new Date())) state.noAuto = null;
-  save(); renderAll();
+  el.innerHTML = rows + btn + tip;
 }
 function rowHtml(v, extra) {
   return '<div class="loc ' + v.cls + extra + '"><span class="loc-dot" aria-hidden="true"></span><div class="loc-text"><div class="loc-title">' + v.title + '</div>' + (v.sub ? '<div class="loc-sub">' + v.sub + '</div>' : '') + '</div>' + (v.act || '') + '</div>';
@@ -2000,7 +1955,7 @@ function renderCalendar(sug, now) {
     ? '<div class="cal-tools on"><span>Tap days to switch them on or off.</span><button class="pill" data-act="markOff">Done</button></div>'
     : '<div class="cal-tools idle"><span class="cal-hint">Tap a day to change it.</span><button class="pill" data-act="leaveAdd">' + ICON.sun + 'Add leave</button><button class="pill" data-act="markOn">Mark several days</button></div>';
 }
-function quickToggle(k) {
+function markToggle(k) {
   var d = fromK(k), i = info(d), now = new Date(), tK = K(now);
   if (i.weekend || i.hol) { toast(i.hol ? i.hol.fi + ' is a holiday, so it doesn’t count.' : 'Weekends don’t count.'); return; }
   if (k > tK) { if (i.st === 'plan') delete state.days[k]; else state.days[k] = { s: 'plan' }; }
@@ -2164,7 +2119,6 @@ function openDay(k) {
     if (i.st === 'office' && i.rec.src === 'phone') foot = 'Logged by your phone at ' + (i.rec.t || '') + '.';
     else if (i.st === 'office' && i.rec.src === 'auto') foot = 'Logged automatically at ' + (i.rec.t || '') + '.';
     else if (i.st === 'office' && i.rec.t) foot = 'Logged at ' + i.rec.t + '.';
-    else if (state.short[k] && !future) foot = 'Your phone saw a quick visit at ' + state.short[k] + ', under 5 minutes. Choose “I was in the office” to count it.';
     else foot = 'Leave and sick days don’t count as working days, so your target goes down.';
     body += '<p class="sheet-foot">' + foot + '</p>';
   }
@@ -2172,7 +2126,6 @@ function openDay(k) {
 }
 function setDay(k, v) {
   var now = new Date(), tK = K(now), prev = state.days[k] ? state.days[k].s : null;
-  if (state.short[k]) { if (v === 'office') delete state.short[k]; else state.shortNo[k] = 1; }
   if (v === 'none') delete state.days[k];
   else if (v === 'office') { var r = { s: 'office', src: 'manual' }; if (k === tK) r.t = hhmm(now); state.days[k] = r; }
   else state.days[k] = { s: v };
@@ -2194,7 +2147,6 @@ function openSettings() {
     h += '<div class="set-row"><span>' + (remote.state === 'error' ? 'The link isn’t answering right now.' : remote.last ? 'On. Last check-in ' + relTime(new Date(remote.last)) + '.' : 'On. No check-ins yet.') + '</span><button class="link" data-act="syncNow">Check now</button></div>';
     if ((state.ui.phoneV || 0) < 2 || (remote.ver && remote.ver < 2)) h += '<button class="btn wide" data-act="upgrade">Update your phone setup</button>';
     else if (needArea()) h += '<button class="btn wide" data-act="areaFix">Cover the whole campus</button>';
-    if (s.phoneMode !== 'notify') h += '<div class="set-row" style="margin-top:8px"><span>Count quick visits too<small class="set-sub">For days you only pop in to tap your card. Walking past will count too.</small></span><button class="switch" role="switch" data-act="quickToggle" aria-checked="' + !!S().quick + '" aria-label="Count quick visits too"></button></div>';
     h += '<div class="copy-label">' + (s.phoneMode === 'notify' ? 'Arrival link (reminder only)' : 'Arrival link') + '</div>' + copyRow(s.link + (s.phoneMode === 'notify' ? '?a=hi' : '?a=in'));
     if (s.phoneMode !== 'notify') h += '<div class="copy-label">Leaving link</div>' + copyRow(s.link + '?a=out');
     h += '<div class="copy-label">Morning reminder link</div>' + copyRow(s.link + '?a=today');
@@ -2236,9 +2188,8 @@ function openHelp() {
   var h = head('How it works', '');
   h += '<div class="help">';
   h += '<button class="tour-cta" data-act="tourStart">' + FI.play + '<span><b>Take the tour</b><span class="set-sub">See what each part of the screen does.</span></span></button>';
-  h += '<h4>Automatic check-in</h4><p>No web app can watch your location in the background, on any phone. So your phone’s own automation does it, even when this app is closed. When you arrive, it tells your private link. ' + (S().quick ? 'Every arrival counts, even a quick one.' : 'The day counts after 5 minutes at the office, so walking past doesn’t count.') + ' You get at most one Office Days message a day. On iPhone, Shortcuts may also show its own small banner when the automation runs. That’s normal.</p>';
+  h += '<h4>Automatic check-in</h4><p>No web app can watch your location in the background, on any phone. So your phone’s own automation does it, even when this app is closed. When you arrive, it tells your private link. ' + 'The day counts after 5 minutes at the office, so walking past doesn’t count.' + ' You get at most one Office Days message a day. On iPhone, Shortcuts may also show its own small banner when the automation runs. That’s normal.</p>';
   h += FRAMED ? '<p>This preview runs inside Claude, which blocks it. Put your own copy of the app online (GitHub Pages is free), open that link, and follow the start screens.</p>' : '<p><button class="btn" data-act="wizAuto">' + (S().link ? 'Show the setup steps' : 'Set it up') + '</button></p>';
-  if (!FRAMED) h += '<h4>Quick visits</h4><p>Popped in for a minute to tap your card? A visit under 5 minutes looks like walking past, so it doesn’t count by itself. The app asks you about it on the Today card. You can also open the app while you’re there, or turn on “Count quick visits too” in Settings.</p>';
   h += '<h4>Just open the app</h4><p>At the office, open Office Days. It checks that you’re within ' + S().radius + ' m of ' + (myOffices().length ? (myOffices().length === 1 && myOffices()[0].campus ? 'any Nordea campus building (' + CAMPUS_ADDR + ')' : 'any of your Nordea offices (' + myOffices().map(function (o) { return o.name + ', ' + o.city; }).join('; ') + ')') : 'your office') + ' and marks today right away. Any entrance works.</p>';
   if (!FRAMED) h += '<h4>Weather</h4><p>The picture at the top shows the weather where you are right now: sun, clouds, rain, sleet, snow, fog, evening or night. Tap the temperature for details. Your location is rounded to about 100 m and only used to look up the weather.</p>';
   h += '<h4>Add days you missed</h4><p>Tap any day in the calendar and choose “I was in the office”. To fix many days at once, tap “Mark several days”, then tap each day.</p>';
@@ -2472,7 +2423,6 @@ function leaveSave() {
     state.days[i.k] = { s: 'leave' }; n++;
     if (!first) first = i.k;
     last = i.k;
-    if (state.short[i.k]) state.shortNo[i.k] = 1;
   }
   if (!n) return;
   save(); renderAll();
@@ -2732,8 +2682,7 @@ function featList() {
     feat(FI.arrive, notify ? 'A reminder when you arrive' : 'Logs office days for you',
       (FRAMED ? 'In your own copy of the app, your phone notices when you arrive' : notify ? 'Your phone tells you when you get to the office' : 'Your phone notices when you arrive') +
       (campus ? ', at any of your Nordea offices.' : '.') + (notify ? '' : ' Walking past doesn’t count.')),
-    feat(FI.phone, 'Open the app at the office', 'It marks today by itself' + (campus ? ', whichever entrance you use.' : '.')),
-    FRAMED || notify ? '' : feat(FI.card, 'Quick visits', 'Popped in just to tap your card? The app asks if it counts.')
+    feat(FI.phone, 'Open the app at the office', 'It marks today by itself' + (campus ? ', whichever entrance you use.' : '.'))
   ]) + grp('Planning', [
     feat(FI.goal, 'See where you stand', 'How many office days you still need, and how many you can skip.'),
     feat(FI.plan, 'A plan for every week', 'Suggested office days that skip ' + CTRY().adj + ' holidays. Tap a day to plan it.'),
@@ -2990,7 +2939,7 @@ function renderWiz() {
     case 'news':
       body = '<p class="wiz-kicker">What’s new</p><h2 id="wizTitle">Smarter check-ins</h2><ul class="feat">' +
         (notify ? feat(FI.clock, 'Walking past doesn’t count', 'Nothing is logged until you open the app at the office.')
-          : feat(FI.clock, 'Walking past doesn’t count', 'A day counts after 5 minutes at the office.') + feat(FI.card, 'Quick visits', 'Popped in just to tap your card? The app asks if it counts.')) +
+          : feat(FI.clock, 'Walking past doesn’t count', 'A day counts after 5 minutes at the office.')) +
         feat(FI.bell, 'One notification a day', 'Back from lunch? No second notification.') +
         feat(FI.phone, 'Just open the app', 'At the office, open Office Days and it marks today by itself.') + '</ul>' +
         '<p class="wiz-small">Your phone needs a quick update first. About 10 minutes, once.</p>';
@@ -3040,9 +2989,8 @@ function renderWiz() {
       } else {
         body = '<h2 id="wizTitle">Let your phone help at the office</h2>' +
           '<p class="wiz-lead">Your phone’s own automation notices when you arrive, even when this app is closed. Pick one:</p>' +
-          '<button class="opt" data-act="wMode" data-v="auto" aria-pressed="' + !notify + '"><span class="ic">' + ICON.check + '</span><span>Log it for me<em class="rec">Recommended</em><small>' + (s.quick ? 'Every arrival counts, even a quick one. One notification a day.' : 'The day counts after 5 minutes at the office, so walking past doesn’t count. One notification a day.') + '</small></span></button>' +
+          '<button class="opt" data-act="wMode" data-v="auto" aria-pressed="' + !notify + '"><span class="ic">' + ICON.check + '</span><span>Log it for me<em class="rec">Recommended</em><small>' + 'The day counts after 5 minutes at the office, so walking past doesn’t count. One notification a day.' + '</small></span></button>' +
           '<button class="opt" data-act="wMode" data-v="notify" aria-pressed="' + notify + '"><span class="ic">' + ICON.bell + '</span><span>Just remind me<small>One notification when you arrive. Open the app and it marks today by itself.</small></span></button>' +
-          (notify ? '' : '<div class="set-row" style="margin-top:10px"><span>Count quick visits too<small class="set-sub">Popping in just to tap your card? Turn this on and every arrival counts, even walking past.</small></span><button class="switch" role="switch" data-act="quickToggle" aria-checked="' + !!s.quick + '" aria-label="Count quick visits too"></button></div>') +
           '<p class="wiz-small">You set it up once, step by step. About 10 minutes.</p>';
         foot = (wiz.flow === 'phone' ? '<button class="btn-back" data-act="wizClose">Close</button>' : '<button class="btn-text" data-act="wizSkip">Not now</button>') + next();
       }
@@ -3063,7 +3011,7 @@ function renderWiz() {
     case 'phone':
       body = (notify
         ? '<h2 id="wizTitle">Get one reminder when you arrive</h2><p class="wiz-lead">At most once a day. Open Office Days and it marks today by itself.</p>'
-        : '<h2 id="wizTitle">Let your phone check in</h2><p class="wiz-lead">When you arrive, your phone tells your link. ' + (s.quick ? 'Today counts as soon as you arrive.' : 'Today counts after 5 minutes there.') + '</p>') + platTabs() + gdHtml(gs);
+        : '<h2 id="wizTitle">Let your phone check in</h2><p class="wiz-lead">When you arrive, your phone tells your link. ' + 'Today counts after 5 minutes there.' + '</p>') + platTabs() + gdHtml(gs);
       if (wiz.flow === 'upgrade') body += '<p class="gd-note">Delete your old office automation, so you don’t get two notifications.</p>';
       if (myOffices().length > 1) body += '<p class="gd-note">These steps are for ' + esc(mainOffice().name + ', ' + mainOffice().city) + '. For another office, make the same automation again with its address. Opening the app there also counts.</p>';
       foot = back + next();
@@ -3224,7 +3172,7 @@ document.addEventListener('click', function (e) {
     case 'settings': openSettings(); break;
     case 'prevM': shiftMonth(-1); break;
     case 'nextM': shiftMonth(1); break;
-    case 'day': if (markMode && b.classList.contains('day')) quickToggle(b.getAttribute('data-k')); else openDay(b.getAttribute('data-k')); break;
+    case 'day': if (markMode && b.classList.contains('day')) markToggle(b.getAttribute('data-k')); else openDay(b.getAttribute('data-k')); break;
     case 'markOn': markMode = true; renderAll(); toast('Tap each day you were in the office.'); break;
     case 'markOff': markMode = false; renderAll(); break;
     case 'share': shareApp(); break;
@@ -3275,10 +3223,6 @@ document.addEventListener('click', function (e) {
     case 'tourBack': tourBack(); break;
     case 'tourEnd': tourEnd(false); break;
     case 'checkScript': checkScript(); break;
-    case 'qYes': quickCount(b.getAttribute('data-k')); toast('Counted as an office day'); break;
-    case 'qNo': state.shortNo[b.getAttribute('data-k')] = 1; save(); renderAll(); break;
-    case 'qAlways': S().quick = true; quickCount(b.getAttribute('data-k')); toast('Quick visits now count by themselves'); break;
-    case 'quickToggle': S().quick = !S().quick; save(); renderAll(); if (!$('#wiz').hidden) renderWiz(); else if (sheetKind === 'settings') openSettings(); break;
     case 'checkLink': var li = $('#wiz [data-field="link"]'); checkLink(cleanLink(li ? li.value : ''), false); break;
     case 'copy': copyText(b.getAttribute('data-text'), 'Copied'); break;
     case 'copyCode': copyText($('#gsCode').textContent.trim() + '\n', 'Script copied. Paste it at script.new'); break;
