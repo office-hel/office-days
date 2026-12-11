@@ -693,7 +693,7 @@ var MONTHS = ['January','February','March','April','May','June','July','August',
 var MON3 = MONTHS.map(function (m) { return m.slice(0, 3); });
 var WD_LONG = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 var WD_1 = ['M','T','W','T','F','S','S'];
-var APP_VERSION = '1.5';
+var APP_VERSION = '1.6';
 var WIZ_STEPS = ['hello', 'install', 'opennow', 'name', 'office', 'target', 'auto', 'link', 'phone', 'fix', 'leave', 'remind', 'news', 'script', 'area', 'features', 'done'];
 var CUTOFF_HOUR = 17;          // after this, an unlogged today no longer counts as "left"
 var OFFICE_LAT = 60.1898, OFFICE_LNG = 24.9575;
@@ -1179,9 +1179,353 @@ function wxFall(W, phase, r2, near) {
   }
   return s;
 }
+/* ============ office scenes: every Nordea office gets its own street ============ */
+// Drawn from descriptions of the real buildings (architects' pages, city records). The Nordea building
+// is the meter: 30 windows, three light up per tenth of the target, bottom floor first.
+var OX_PH = { night: ['#0B1526', .64], dusk: ['#1E2A4E', .48], dawn: ['#2A3560', .4], day: ['#FFFFFF', 0] };
+function oxT(c, hex, k) {   // a daytime colour, toned for the time of day and the weather
+  var m = OX_PH[c.phase] || OX_PH.day, v = m[1] ? wxMix(hex, m[0], m[1] * (k === undefined ? 1 : k)) : hex;
+  if (c.W && c.W.haze2) v = wxMix(v, WXG[c.phase][c.W.tone][2], c.W.haze2);
+  return v;
+}
+function oxR(x, y, w, h, fill, extra) { return '<rect x="' + f1(x) + '" y="' + f1(y) + '" width="' + f1(w) + '" height="' + f1(h) + '" fill="' + fill + '"' + (extra || '') + '/>'; }
+function oxP(d, fill, extra) { return '<path d="' + d + '" fill="' + fill + '"' + (extra || '') + '/>'; }
+function oxCap(c, x, y, w) { return c.snow ? oxR(x - 1, y - 2, w + 2, 3, c.P.snow, ' rx="1.5"') : ''; }
+function oxWin(c, x, y, w, h, un, p, rx) {
+  var l = c.nightish && c.rnd() < p * c.busy;
+  return '<rect x="' + f1(x) + '" y="' + f1(y) + '" width="' + w + '" height="' + h + '"' + (rx ? ' rx="' + rx + '"' : '') + ' fill="' + (l ? c.P.lit : un) + '"' + (l ? ' opacity=".82"' : '') + '/>';
+}
+function oxGrid(c, x0, y0, cols, rows, dx, dy, w, h, un, p, rx) {
+  var s = '', r, i;
+  for (r = 0; r < rows; r++) for (i = 0; i < cols; i++) s += oxWin(c, x0 + i * dx, y0 + r * dy, w, h, un, p, rx);
+  return s;
+}
+function oxShape(q, kind) {
+  var x = q.x, y = q.y, w = q.w, h = q.h;
+  if (kind === 'arch') return { d: 'M' + f1(x) + ' ' + f1(y + h) + 'V' + f1(y + w / 2) + 'A' + (w / 2) + ' ' + (w / 2) + ' 0 0 1 ' + f1(x + w) + ' ' + f1(y + w / 2) + 'V' + f1(y + h) + 'Z' };
+  if (kind === 'skew') return { d: 'M' + f1(x) + ' ' + f1(y + h) + 'L' + f1(x + 3) + ' ' + f1(y) + 'H' + f1(x + w + 3) + 'L' + f1(x + w) + ' ' + f1(y + h) + 'Z' };
+  return q;
+}
+function oxCells(x0, yb, cols, rows, dx, dy, w, h, kind) {   // meter windows, bottom floor first
+  var out = [], r, i;
+  for (r = 0; r < rows; r++) for (i = 0; i < cols; i++) out.push(oxShape({ x: x0 + i * dx, y: yb - r * dy, w: w, h: h }, kind));
+  return out;
+}
+function oxMeter(c, wins, un) {
+  var o = c.o, n = Math.min(30, (o.lit || 0) * 3), pv = Math.max(0, o.prevLit || 0) * 3, a = '', b = '';
+  wins.forEach(function (q, i) {
+    var tag = q.d ? 'path' : 'rect', geo = q.d ? ' d="' + q.d + '"' : ' x="' + f1(q.x) + '" y="' + f1(q.y) + '" width="' + f1(q.w) + '" height="' + f1(q.h) + '" rx="1.5"';
+    if (i < n) {
+      var cls = 'tw', dl = '';
+      if (o.animate === 'load') { cls += ' rise'; dl = ' style="animation-delay:' + (Math.floor(i / 3) * 90 + (i % 3) * 25) + 'ms"'; }
+      else if (o.animate === 'gain' && i >= pv) { cls += ' pop'; dl = ' style="animation-delay:' + (Math.floor((i - pv) / 3) * 120 + ((i - pv) % 3) * 40) + 'ms"'; }
+      b += '<' + tag + ' class="' + cls + '"' + dl + geo + ' fill="' + c.P.lit + '"/>';
+    } else a += '<' + tag + geo + ' fill="' + un + '"/>';
+  });
+  return a + '<g' + (c.nightish ? ' filter="url(#glowF' + c.X + ')"' : '') + '>' + b + '</g>';
+}
+function oxPole(c, x, y) {   // flagpole on the roof; the green flag goes up when the target is reached
+  var s = '<path d="M' + x + ' ' + y + 'V' + (y - 30) + '" stroke="' + c.P.pole + '" stroke-width="1.6" stroke-linecap="round"/>';
+  if (c.o.done) s += '<path class="flag' + (c.o.animate ? ' rise' : '') + '" d="M' + (x + .8) + ' ' + (y - 29) + 'L' + (x + 23) + ' ' + (y - 22.5) + 'L' + (x + .8) + ' ' + (y - 16) + 'Z" fill="#36B57C"/>';
+  return s;
+}
+var OX_FLAG = { FI: ['#FFFFFF', '#1A4D9B'], SE: ['#1F67AA', '#F5C518'], DK: ['#C8102E', '#FFFFFF'] };
+function oxNat(c, cc, x, gy, h) {   // the country's flag on a pole
+  var F = OX_FLAG[cc], bg = oxT(c, F[0], .7), cr = oxT(c, F[1], .7), y = gy - h;
+  return '<path d="M' + x + ' ' + gy + 'V' + y + '" stroke="' + c.P.pole + '" stroke-width="1.3" stroke-linecap="round"/>' +
+    oxR(x + .6, y + 1, 20, 13, bg) + oxR(x + 6.6, y + 1, 3.4, 13, cr) + oxR(x + .6, y + 5.8, 20, 3.4, cr);
+}
+function oxTree(c, kind, x, gy, k) {
+  var P = c.P, bare = c.season === 'bare', op = c.nightish ? .55 : .92, s = '<g transform="translate(' + x + ' ' + gy + ') scale(' + (k || 1) + ')">';
+  if (kind === 'birch') {
+    if (bare) s += '<path d="M1.5 -30l-11-17M1.5 -36l10-19M1.5 -20l-13-9M1.5 -24l12-11M1.5 -42l-2-13" stroke="' + P.birch + '" stroke-width="1" opacity=".75" fill="none" stroke-linecap="round"/>';
+    else s += '<g fill="' + c.leafC + '" opacity="' + op + '"><circle cx="-6" cy="-42" r="9"/><circle cx="8" cy="-46" r="10"/><circle cx="1" cy="-55" r="9"/><circle cx="2" cy="-35" r="8"/></g>';
+    s += oxR(0, -46, 3, 46, P.birch, ' rx="1"') + '<g fill="' + P.mark + '">' + oxR(0, -36, 2, 1.4, P.mark) + oxR(1, -25, 2, 1.4, P.mark) + oxR(0, -13, 2.2, 1.4, P.mark) + '</g>';
+  } else if (kind === 'pine') {
+    s += oxR(-1.5, -9, 3, 9, oxT(c, '#5E4636')) + oxP('M0 -58L-8 -40H-4L-11 -24H-5L-14 -8H14L5 -24H11L4 -40H8Z', oxT(c, '#2F5A3E'));
+    if (c.snow) s += oxP('M0 -58L-5 -47H5ZM-4 -40L-9 -33H1ZM-5 -24L-11 -16H1Z', P.snow, ' opacity=".9"');
+  } else {   // round crown: linden, or cherry (pink in spring)
+    var col = kind === 'cherry' && c.season === 'spring' ? '#F2B4C6' : c.leafC, tr = oxT(c, '#6E5646');
+    s += oxR(-1.5, -30, 3, 30, tr);
+    if (bare) s += '<path d="M0 -22l-10-12M0 -26l9-13M0 -18l12-7M0 -16l-12-5M0 -28l1-13" stroke="' + tr + '" stroke-width="1.1" fill="none" stroke-linecap="round" opacity=".85"/>';
+    else s += '<g fill="' + col + '" opacity="' + op + '"><circle cx="-8" cy="-31" r="9"/><circle cx="7" cy="-33" r="10"/><circle cx="0" cy="-42" r="10"/><circle cx="-1" cy="-28" r="9"/></g>';
+  }
+  return s + '</g>';
+}
+function oxStreet(c, rails) {
+  var P = c.P, i, s = oxR(0, 342, 400, 8, c.snow ? P.snow : c.wet ? wxMix(P.side, P.road, .45) : P.side) + oxR(0, 350, 400, 30, P.road);
+  if (c.wet) { s += '<g fill="' + (c.nightish ? P.lit : '#FFFFFF') + '" opacity="' + (c.nightish ? .3 : .2) + '">'; for (i = 0; i < 16; i++) s += '<rect x="' + f1(c.r2() * 400) + '" y="' + f1(352 + c.r2() * 26) + '" width="' + f1(5 + c.r2() * 20) + '" height=".9" rx=".45"/>'; s += '</g>'; }
+  if (rails) s += '<path d="M0 364.5H400M0 372H400" stroke="' + P.rail + '" stroke-width="1.2"/><path d="M0 318H400" stroke="' + P.wire + '" stroke-width=".9" opacity=".85"/>';
+  else s += '<path d="M0 366H400" stroke="' + (c.snow ? P.snow : P.side) + '" stroke-width="1.3" stroke-dasharray="11 10" opacity=".55"/>';
+  return s;
+}
+function oxTram(c, tx, ty, top, low) {
+  var P = c.P, i, s = '<g transform="translate(' + tx + ' ' + ty + ')">';
+  s += '<path d="M54 -3L61 -12L68 -3M57 -12H65" stroke="' + P.mark + '" stroke-width="1.3" fill="none" stroke-linejoin="round"/>';
+  s += '<rect x="0" y="0" width="122" height="30" rx="6" fill="' + top + '"/><rect x="0" y="17" width="122" height="13" rx="4" fill="' + low + '"/><rect x="5" y="-2.5" width="110" height="4" rx="2" fill="' + low + '"/>';
+  for (i = 0; i < 5; i++) s += '<rect x="' + (8 + i * 20) + '" y="4" width="15" height="10" rx="2" fill="' + P.twin + '"' + (c.nightish ? ' opacity=".92"' : '') + '/>';
+  s += '<path d="M110 4H118Q121 4 121 8V14H110Z" fill="' + P.twin + '"/><g fill="#151B24"><circle cx="16" cy="31.5" r="3"/><circle cx="28" cy="31.5" r="3"/><circle cx="94" cy="31.5" r="3"/><circle cx="106" cy="31.5" r="3"/></g></g>';
+  return s;
+}
+function oxBus(c, tx, ty, body, dark) {
+  var P = c.P, i, s = '<g transform="translate(' + tx + ' ' + ty + ')"><rect x="0" y="0" width="118" height="30" rx="5" fill="' + body + '"/><rect x="0" y="22" width="118" height="8" rx="3" fill="' + dark + '"/>';
+  for (i = 0; i < 5; i++) s += '<rect x="' + (6 + i * 19) + '" y="4" width="14" height="11" rx="2" fill="' + P.twin + '"' + (c.nightish ? ' opacity=".92"' : '') + '/>';
+  s += '<path d="M102 4H111Q116 4 116 9V17H102Z" fill="' + P.twin + '"/><rect x="103" y="18" width="7" height="4" rx="1" fill="' + dark + '" opacity=".6"/>';
+  if (c.nightish) s += '<circle cx="115.5" cy="24" r="1.8" fill="#FFF3C4"/>';
+  return s + '<g fill="#151B24"><circle cx="20" cy="31" r="4"/><circle cx="96" cy="31" r="4"/></g></g>';
+}
+function oxBike(c, x, gy, jacket) {   // a cyclist; gy = where the wheels touch the road
+  var k = c.P.mark;
+  return '<g transform="translate(' + x + ' ' + gy + ')" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+    '<g stroke="' + k + '" stroke-width="1.2"><circle cx="0" cy="-5" r="5"/><circle cx="18" cy="-5" r="5"/><path d="M0 -5L6 -13H14L18 -5M6 -13L9 -5L14 -13M5 -15H8M14 -13L13 -17H16"/></g>' +
+    '<path d="M7 -15L10 -26L15 -18" stroke="' + jacket + '" stroke-width="3"/><path d="M7.5 -15L11 -9L9.5 -5" stroke="' + k + '" stroke-width="2"/>' +
+    '<circle cx="10.6" cy="-29.6" r="2.9" fill="' + k + '"/></g>';
+}
+function oxBoat(c, tx, ty) {   // harbour bus
+  var i, s = '<g transform="translate(' + tx + ' ' + ty + ')">' + oxP('M0 8H100L93 19H6Z', oxT(c, '#1F4F7A', .8)) + oxR(14, -5, 70, 13, oxT(c, '#F1F3F2', .8), ' rx="3"');
+  for (i = 0; i < 5; i++) s += oxR(19 + i * 12.5, -2, 8, 6, c.P.twin, ' rx="1.5"');
+  return s + '</g>';
+}
+function oxWater(c, y0) {   // harbour water with ripples (lit windows shimmer at night)
+  var P = c.P, i, s = oxR(0, y0, 400, 380 - y0, c.nightish ? wxMix(oxT(c, '#3E6E8E'), P.road, .45) : oxT(c, '#3E6E8E')) + '<g stroke="' + (c.nightish ? P.lit : '#FFFFFF') + '" stroke-width=".9" stroke-linecap="round" opacity="' + (c.nightish ? .35 : .3) + '">';
+  for (i = 0; i < 18; i++) { var x = c.r2() * 400, y = y0 + 4 + c.r2() * (376 - y0); s += '<path d="M' + f1(x) + ' ' + f1(y) + 'h' + f1(6 + c.r2() * 18) + '"/>'; }
+  return s + '</g>';
+}
+function oxTurbine(c, x, y, k) {
+  var w = oxT(c, '#E8EDF1'), s = '<g transform="translate(' + x + ' ' + y + ') scale(' + k + ')" stroke="' + oxT(c, '#9EAAB5') + '" stroke-width=".6">';
+  s += oxP('M-1.4 0L-.7 -60H.7L1.4 0Z', w) + '<g transform="translate(0 -60)">' + oxP('M0 0L-1.6 -26L0 -28L1.6 -2Z', w) + oxP('M0 0L-1.6 -26L0 -28L1.6 -2Z', w, ' transform="rotate(120)"') + oxP('M0 0L-1.6 -26L0 -28L1.6 -2Z', w, ' transform="rotate(240)"') + '<circle r="2" fill="' + w + '"/></g>';
+  return s + '</g>';
+}
+
+var OX_SCENES = {
+  // Helsinki: the old Union Bank house (1898), stone with arched windows, by Senate Square
+  'fi-aleksanterinkatu': function (c) {
+    var P = c.P, s = '', i;
+    var wh = oxT(c, '#EEF0EE'), wh2 = oxT(c, '#D2D7D8'), dome = oxT(c, '#4E9A85'), gold = oxT(c, '#D9B44A', .6);
+    // Helsinki Cathedral over the roofs: white walls, green domes
+    s += oxR(334, 250, 70, 92, wh2) + oxR(344, 262, 50, 80, wh) + oxP('M341 263L369 248L397 263Z', wh);
+    for (i = 0; i < 6; i++) s += oxR(347 + i * 8.4, 266, 3.2, 40, wh2);
+    s += oxR(357, 214, 24, 36, wh) + oxGrid(c, 361, 222, 3, 1, 6.5, 0, 3, 9, P.bwin, 0);
+    s += oxP('M355 215Q355 192 369 190Q383 192 383 215Z', dome) + oxR(367.5, 181, 3, 10, dome) + oxR(368.4, 175, 1.2, 7, gold) + oxR(366.6, 177.5, 4.8, 1.1, gold);
+    s += oxR(336, 236, 10, 14, wh) + oxP('M335 237Q335 228 341 227Q347 228 347 237Z', dome) + oxR(388, 236, 10, 14, wh) + oxP('M387 237Q387 228 393 227Q399 228 399 237Z', dome);
+    if (c.snow) s += oxP('M356 203Q360 194 369 192Q378 194 382 203', 'none', ' stroke="' + P.snow + '" stroke-width="2" opacity=".9"');
+    // city blocks in pastel plaster
+    var roof = oxT(c, '#5B5F66');
+    s += oxR(0, 268, 104, 74, oxT(c, '#D7B577')) + oxR(0, 264, 104, 5, roof) + oxCap(c, 0, 264, 104) + oxGrid(c, 8, 276, 6, 4, 16, 15, 8, 9, P.bwin, .45);
+    s += oxR(104, 258, 114, 84, oxT(c, '#B8C7A1')) + oxR(104, 258, 4, 84, oxT(c, '#9FB089')) + oxR(104, 254, 114, 5, roof) + oxCap(c, 104, 254, 114) + oxGrid(c, 113, 266, 7, 4, 15, 16, 8, 10, P.bwin, .45);
+    // the bank house: the meter
+    var st = oxT(c, '#BDB3A2'), st2 = oxT(c, '#A2978A'), st3 = oxT(c, '#8D8275');
+    s += oxR(224, 212, 116, 130, st) + oxR(224, 212, 5, 130, st2) + oxR(220, 206, 124, 7, st3) + oxCap(c, 220, 206, 124) + oxR(262, 196, 40, 11, st2) + oxP('M262 196L282 188L302 196Z', st3);
+    for (i = 0; i < 6; i++) s += oxR(224, 305 + i * 6, 116, .8, st3, ' opacity=".55"');
+    s += oxR(224, 300, 116, 3, st3);
+    for (i = 0; i < 3; i++) s += oxP('M' + (240 + i * 32) + ' 342V318A11 11 0 0 1 ' + (262 + i * 32) + ' 318V342Z', P.bwin);
+    s += oxMeter(c, oxCells(232, 282, 6, 5, 17.3, 15.5, 10, 13, 'arch'), P.bwin);
+    s += oxPole(c, 331, 206) + oxTree(c, 'birch', 150, 342, .9) + oxNat(c, 'FI', 204, 342, 50);
+    return s + oxStreet(c, true) + oxTram(c, 24, 330, P.tram2, P.tram);
+  },
+  // Oulu: Kirkkokatu bank house, red facade with ribbon windows; the cathedral at the end of the street
+  'fi-oulu-kirkkokatu': function (c) {
+    var P = c.P, s = '', i;
+    var yl = oxT(c, '#E4CB86'), yl2 = oxT(c, '#C9AE6C'), cu = oxT(c, '#3F6252'), cu2 = oxT(c, '#355344');
+    s += oxR(334, 262, 70, 80, yl2) + oxP('M330 263L367 242L404 263Z', cu) + oxP('M337 256Q337 236 348 234Q359 236 359 256Z', cu2);
+    s += oxR(358, 196, 22, 146, yl) + oxR(358, 196, 4, 146, yl2) + oxGrid(c, 365, 250, 1, 4, 0, 22, 8, 12, P.bwin, 0);
+    s += '<circle cx="369" cy="214" r="5.2" fill="' + oxT(c, '#F1EEE6') + '"/><path d="M369 214V210.4M369 214L371.8 215.6" stroke="#2C2C2C" stroke-width="1" stroke-linecap="round"/>';
+    s += oxP('M363 238V230A6 6 0 0 1 375 230V238Z', P.bwin) + oxP('M355 197L369 176L383 197Z', cu) + oxR(366.5, 160, 5, 17, cu) + oxP('M365 161L369 146L373 161Z', cu2) + '<circle cx="369" cy="144.5" r="1.8" fill="' + oxT(c, '#D9B44A', .6) + '"/>';
+    if (c.snow) s += oxP('M357 196L369 177L381 196', 'none', ' stroke="' + P.snow + '" stroke-width="2"');
+    var roof = oxT(c, '#55595F');
+    s += oxR(0, 278, 96, 64, oxT(c, '#D9BF86')) + oxR(0, 274, 96, 5, roof) + oxCap(c, 0, 274, 96) + oxGrid(c, 8, 286, 6, 3, 15, 16, 8, 9, P.bwin, .45);
+    s += oxR(96, 268, 126, 74, oxT(c, '#BFC3C6')) + oxR(96, 264, 126, 5, roof) + oxCap(c, 96, 264, 126) + oxGrid(c, 104, 276, 8, 4, 15, 15, 9, 8, P.mwin, .4);
+    var red = oxT(c, '#A9533F'), red2 = oxT(c, '#8E4433'), band = oxT(c, '#D9D2C7');
+    s += oxR(228, 198, 108, 144, red) + oxR(228, 198, 5, 144, red2) + oxR(225, 194, 114, 6, red2) + oxCap(c, 225, 194, 114);
+    for (i = 0; i < 6; i++) s += oxR(228, 210 + i * 17, 108, 2, band, ' opacity=".55"');
+    s += oxR(232, 318, 100, 24, P.gwin) + oxR(232, 315.5, 100, 2.5, band);
+    s += oxMeter(c, oxCells(238, 299, 5, 6, 19.5, 17, 14, 9), P.mwin);
+    s += oxPole(c, 330, 194) + oxTree(c, 'birch', 216, 342, .9) + oxNat(c, 'FI', 196, 342, 52);
+    return s + oxStreet(c, false) + oxBike(c, 60, 360, oxT(c, '#D2453B', .6)) + oxBike(c, 118, 366, oxT(c, '#3D6FB6', .6));
+  },
+  // Oulu: Technopolis Peltola, the old Nokia campus, among pines
+  'fi-oulu-peltola': function (c) {
+    var P = c.P, s = '', i;
+    for (i = 0; i < 6; i++) s += oxTree(c, 'pine', 344 + i * 11 + (i % 2) * 3, 338 - (i % 3) * 5, .95 + (i % 2) * .3);
+    var conc = oxT(c, '#B9BBB8'), dark = oxT(c, '#454B52');
+    s += oxR(6, 288, 118, 54, conc) + oxCap(c, 6, 288, 118);
+    for (i = 0; i < 3; i++) s += oxR(10, 296 + i * 15, 110, 7, dark);
+    s += oxR(124, 266, 100, 76, oxT(c, '#8D98A4')) + oxR(124, 262, 100, 5, oxT(c, '#6F7983')) + oxCap(c, 124, 262, 100);
+    for (i = 0; i < 4; i++) s += oxR(128, 272 + i * 17, 92, 9, oxT(c, '#7C93A7')) + oxGrid(c, 130, 273 + i * 17, 6, 1, 15, 0, 11, 7, P.gwin, .35);
+    var pan = oxT(c, '#5C6670'), pan2 = oxT(c, '#4A535C'), band = oxT(c, '#7C93A7');
+    s += oxR(232, 206, 104, 136, pan) + oxR(232, 206, 5, 136, pan2) + oxR(229, 202, 110, 5, pan2) + oxCap(c, 229, 202, 110);
+    for (i = 0; i < 6; i++) s += oxR(236, 216 + i * 17, 96, 14, band);
+    s += oxR(236, 320, 96, 22, P.gwin);
+    s += oxMeter(c, oxCells(240, 302, 5, 6, 18.6, 17, 14, 10), P.gwin);
+    s += oxPole(c, 330, 202) + oxTree(c, 'birch', 216, 342, .85) + oxNat(c, 'FI', 198, 342, 50);
+    return s + oxStreet(c, false) + oxBike(c, 70, 362, oxT(c, '#E0A13A', .6));
+  },
+  // Stockholm city: Mästerhuset (ten floors, granite, "barcode" windows) behind PK-huset's pink stone
+  'se-hm': function (c) {
+    var P = c.P, s = '', i, f, k;
+    var sal = oxT(c, '#C98B6C'), sal2 = oxT(c, '#AE7357'), cu = oxT(c, '#5E9C88');
+    s += oxR(352, 226, 30, 116, sal2) + oxR(360, 206, 16, 22, sal) + oxP('M357 207L368 140L379 207Z', cu) + '<circle cx="368" cy="138" r="1.8" fill="' + oxT(c, '#D9B44A', .6) + '"/>';
+    s += oxR(0, 292, 112, 50, oxT(c, '#C9B79A')) + oxR(0, 288, 112, 5, oxT(c, '#5B5F66')) + oxCap(c, 0, 288, 112) + oxGrid(c, 8, 298, 7, 2, 15, 16, 8, 9, P.bwin, .45);
+    // Mästerhuset: the meter
+    var gA = oxT(c, '#A39A90'), gB = oxT(c, '#8F877E'), gC = oxT(c, '#B5ACA1'), glass = oxT(c, '#C3D5E2');
+    s += oxR(262, 190, 74, 152, gA) + oxR(262, 190, 6, 152, gB);
+    for (i = 0; i < 10; i++) s += oxR(268, 192 + i * 14.6, 68, 7.3, i % 3 === 0 ? gC : i % 3 === 1 ? gB : gA, ' opacity=".5"');
+    s += oxR(268, 176, 62, 15, glass) + oxR(276, 166, 46, 11, glass) + oxCap(c, 268, 176, 62) + oxCap(c, 276, 166, 46);
+    var BW = [[12, 18, 9], [16, 8, 14], [9, 15, 17], [18, 11, 10], [10, 17, 13], [14, 9, 18], [17, 13, 8], [8, 16, 15], [15, 10, 16], [11, 18, 12]], wins = [];
+    for (f = 0; f < 10; f++) { var sum = BW[f][0] + BW[f][1] + BW[f][2], g = (62 - sum) / 2, xx = 270; for (k = 0; k < 3; k++) { wins.push({ x: xx, y: 328 - f * 14.6, w: BW[f][k], h: 9 }); xx += BW[f][k] + g; } }
+    s += oxMeter(c, wins, P.gwin);
+    s += oxPole(c, 322, 166);
+    // PK-huset: red-pink quartzite, arcades on Hamngatan, a taller corner tower
+    var q = oxT(c, '#C58272'), q2 = oxT(c, '#A96A5C');
+    s += oxR(112, 282, 150, 60, q) + oxR(112, 282, 5, 60, q2) + oxR(196, 238, 54, 104, q) + oxR(196, 238, 5, 104, q2) + oxCap(c, 112, 282, 84) + oxCap(c, 196, 238, 54);
+    s += oxGrid(c, 122, 290, 4, 2, 18, 15, 11, 7, P.mwin, .35) + oxGrid(c, 205, 246, 3, 5, 14, 13, 9, 6, P.mwin, .35);
+    for (i = 0; i < 8; i++) s += oxP('M' + (116 + i * 17.5) + ' 342V333A6 6 0 0 1 ' + (128 + i * 17.5) + ' 333V342Z', P.bwin);
+    // Kungsträdgården: cherry trees
+    s += oxTree(c, 'cherry', 26, 342, .9) + oxTree(c, 'cherry', 60, 342, 1) + oxTree(c, 'cherry', 94, 342, .9) + oxNat(c, 'SE', 104, 342, 50);
+    return s + oxStreet(c, true) + oxTram(c, 24, 330, oxT(c, '#3E7CC4', .7), oxT(c, '#1F4E8C', .7));
+  },
+  // Stockholm, Kungsholmen: Entré Lindhagen's geometric glass; City Hall's tower with the three crowns
+  'se-lindhagen': function (c) {
+    var P = c.P, s = '';
+    var br = oxT(c, '#A65A42'), br2 = oxT(c, '#8C4A36'), cu = oxT(c, '#5E9C88'), gold = oxT(c, '#E0B84A', .5);
+    s += oxR(356, 190, 26, 152, br) + oxR(356, 190, 5, 152, br2) + oxGrid(c, 363, 200, 2, 3, 8, 14, 4, 9, P.bwin, 0);
+    s += oxR(352, 186, 34, 6, br2) + oxR(361, 168, 16, 18, cu) + oxP('M361 168L369 152L377 168Z', cu) + oxR(368, 139, 2, 14, gold);
+    s += oxP('M363 139L364 133L366.5 136L369 130L371.5 136L374 133L375 139Z', gold);
+    var roof = oxT(c, '#5B5F66');
+    s += oxR(0, 276, 110, 66, oxT(c, '#C9A97C')) + oxR(0, 272, 110, 5, roof) + oxCap(c, 0, 272, 110) + oxGrid(c, 8, 284, 7, 3, 15, 17, 8, 9, P.bwin, .45);
+    s += oxR(110, 266, 110, 76, oxT(c, '#B7A28A')) + oxR(110, 262, 110, 5, roof) + oxCap(c, 110, 262, 110) + oxGrid(c, 118, 274, 7, 4, 15, 16, 8, 9, P.bwin, .45);
+    // Entré Lindhagen: the meter
+    var gl = oxT(c, '#6F8DA6'), gl2 = oxT(c, '#5B7891'), ln = oxT(c, '#D3DEE6');
+    s += oxR(234, 204, 104, 138, gl) + oxR(234, 204, 5, 138, gl2) + oxR(231, 200, 110, 5, gl2) + oxCap(c, 231, 200, 110);
+    s += '<path d="M234 342L286 204L338 342M234 270L261 204M338 270L311 204M234 306H338" stroke="' + ln + '" stroke-width="1.2" fill="none" opacity=".4"/>';
+    s += oxMeter(c, oxCells(242, 302, 5, 6, 18.8, 17.5, 13, 10), P.gwin);
+    s += oxPole(c, 331, 200) + oxTree(c, 'round', 150, 342, .95) + oxNat(c, 'SE', 214, 342, 50);
+    return s + oxStreet(c, false) + oxBus(c, 30, 330, oxT(c, '#C9352F', .7), oxT(c, '#8E231F', .7));
+  },
+  // Gothenburg, Lilla Bommen: Tennet in brick and glass; the Lipstick and Karlatornet across the river
+  'se-tennet': function (c) {
+    var P = c.P, s = '', i;
+    var kt = oxT(c, '#C3CCD4'), kt2 = oxT(c, '#9EA9B3');
+    s += oxP('M364 342V134L373 112L384 128V342Z', kt) + oxP('M364 342V134L373 112V342Z', kt2, ' opacity=".55"');
+    for (i = 0; i < 16; i++) s += oxR(366, 140 + i * 12, 16, 1.2, kt2, ' opacity=".6"');
+    var wr = oxT(c, '#F1EFEA'), rd = oxT(c, '#C33B32');
+    s += oxR(336, 216, 22, 126, wr);
+    for (i = 0; i < 12; i++) s += oxR(336, 222 + i * 10, 22, 4.5, rd);
+    s += oxR(334, 200, 26, 17, rd) + oxP('M334 200L347 192L360 200Z', rd);
+    var roof = oxT(c, '#5B5F66');
+    s += oxR(0, 288, 116, 54, oxT(c, '#B07A52')) + oxP('M0 289L29 272L58 289L87 272L116 289Z', oxT(c, '#7F5539')) + oxGrid(c, 8, 298, 7, 2, 15.5, 18, 8, 10, P.bwin, .45);
+    s += oxR(116, 268, 108, 74, oxT(c, '#C4BBAE')) + oxR(116, 264, 108, 5, roof) + oxCap(c, 116, 264, 108) + oxGrid(c, 124, 276, 7, 4, 15, 16, 9, 9, P.mwin, .4);
+    var br = oxT(c, '#9A5A44'), br2 = oxT(c, '#7F4836');
+    s += oxR(230, 208, 102, 134, br) + oxR(230, 208, 5, 134, br2) + oxR(227, 204, 108, 5, br2) + oxCap(c, 227, 204, 108);
+    s += oxR(234, 318, 94, 24, P.gwin) + oxR(234, 315.5, 94, 2.5, br2);
+    s += oxMeter(c, oxCells(239, 299, 5, 6, 18.2, 17, 12, 11), P.mwin);
+    s += oxPole(c, 326, 204) + oxNat(c, 'SE', 214, 342, 48);
+    return s + oxStreet(c, true) + oxTram(c, 24, 330, oxT(c, '#F2F4F0', .8), oxT(c, '#2A63AE', .7));
+  },
+  // Gothenburg, Kvarteret Johanna: a brick block from the old town with a new glass roof terrace
+  'se-johanna': function (c) {
+    var P = c.P, s = '', i;
+    s += oxR(352, 236, 52, 106, oxT(c, '#D7C49E')) + oxP('M350 237L378 222L406 237Z', oxT(c, '#5E9C88')) + oxGrid(c, 358, 246, 3, 4, 14, 22, 7, 12, P.bwin, .4);
+    var roof = oxT(c, '#5B5F66');
+    s += oxR(0, 270, 104, 72, oxT(c, '#D8BA74')) + oxR(0, 266, 104, 5, roof) + oxCap(c, 0, 266, 104) + oxGrid(c, 8, 278, 6, 4, 16, 15, 8, 10, P.bwin, .45);
+    s += oxR(104, 262, 112, 80, oxT(c, '#E2DDD2')) + oxR(104, 258, 112, 5, roof) + oxCap(c, 104, 258, 112) + oxGrid(c, 112, 270, 7, 4, 15, 16, 8, 10, P.bwin, .45);
+    var br = oxT(c, '#B4613F'), br2 = oxT(c, '#984F32'), trim = oxT(c, '#E8DFD2'), glass = oxT(c, '#BFD3E1');
+    s += oxR(220, 226, 118, 116, br) + oxR(220, 226, 5, 116, br2) + oxR(216, 220, 126, 7, br2);
+    s += oxR(246, 204, 70, 17, glass) + oxR(242, 201, 78, 3, br2) + oxCap(c, 242, 201, 78) + oxCap(c, 216, 220, 26) + oxCap(c, 320, 220, 22);
+    for (i = 0; i < 4; i++) s += oxR(220, 248 + i * 17, 118, 1.6, trim, ' opacity=".6"');
+    for (i = 0; i < 4; i++) s += oxP('M' + (228 + i * 28) + ' 342V328A8 8 0 0 1 ' + (244 + i * 28) + ' 328V342Z', P.bwin);
+    s += oxMeter(c, oxCells(228, 300, 6, 5, 18.4, 17, 9, 13, 'arch'), P.bwin);
+    s += oxPole(c, 334, 220) + oxNat(c, 'SE', 214, 342, 46);
+    return s + oxStreet(c, true) + oxTram(c, 24, 330, oxT(c, '#F2F4F0', .8), oxT(c, '#2A63AE', .7));
+  },
+  // Malmö: Carlsgatan next to the central station, with Turning Torso on the skyline
+  'se-malmo': function (c) {
+    var P = c.P, s = '', i, r;
+    var tt = oxT(c, '#E6EAEE'), tt2 = oxT(c, '#BCC5CE'), sp = oxT(c, '#8C96A0');
+    for (i = 0; i < 9; i++) {
+      var y0 = 342 - (i + 1) * 22.4, off = Math.round(Math.sin(i * .55) * 55) / 10, split = 6 + ((i * 3.1) % 14), x0 = 352 + off;
+      s += oxP('M' + f1(x0) + ' ' + f1(y0 + 22.4) + 'L' + f1(x0 + 2) + ' ' + f1(y0 + 1) + 'H' + f1(x0 + 28) + 'L' + f1(x0 + 26) + ' ' + f1(y0 + 22.4) + 'Z', tt) + oxR(x0 + split, y0 + 1.5, 26 - split, 20.4, tt2, ' opacity=".8"');
+      for (r = 0; r < 4; r++) s += oxR(354 + off, y0 + 4 + r * 5, 22, 1.3, P.mwin);
+    }
+    s += '<path d="M349 342V140" stroke="' + sp + '" stroke-width="1.4"/><path d="M349 150L353 140M349 180L353 170M349 210L353 200M349 240L353 230M349 270L353 260M349 300L353 290" stroke="' + sp + '" stroke-width="1"/>';
+    var sb = oxT(c, '#B5704F'), sb2 = oxT(c, '#995C40'), roof = oxT(c, '#4F5359');
+    s += oxR(20, 288, 160, 54, sb) + oxP('M16 289L36 274H164L184 289Z', roof) + oxCap(c, 36, 274, 128);
+    for (i = 0; i < 6; i++) s += oxP('M' + (30 + i * 25) + ' 334V304A7 7 0 0 1 ' + (44 + i * 25) + ' 304V334Z', P.bwin);
+    s += oxR(92, 252, 16, 23, sb2) + oxP('M90 253L100 242L110 253Z', roof) + '<circle cx="100" cy="262" r="4.5" fill="' + oxT(c, '#F1EEE6') + '"/>';
+    var lb = oxT(c, '#C8B79F'), lb2 = oxT(c, '#AE9E86');
+    s += oxR(226, 236, 108, 106, lb) + oxR(226, 236, 5, 106, lb2) + oxR(223, 232, 114, 5, lb2) + oxCap(c, 223, 232, 114);
+    s += oxR(232, 320, 96, 22, P.gwin);
+    s += oxMeter(c, oxCells(236, 302, 6, 5, 16.4, 16.5, 11, 10), P.gwin);
+    s += oxPole(c, 326, 232) + oxTree(c, 'round', 204, 342, .9) + oxNat(c, 'SE', 190, 342, 46);
+    return s + oxStreet(c, false) + oxBus(c, 36, 330, oxT(c, '#5FA743', .7), oxT(c, '#3E7A2C', .7));
+  },
+  // Copenhagen, Ørestad: Nordea's "ice block on a slate base", the metro on its viaduct, the blue concert hall
+  'dk-metro': function (c) {
+    var P = c.P, s = '', i;
+    var cube = c.nightish ? oxT(c, '#4A86DE', .3) : oxT(c, '#2F62AE', .8), ln = oxT(c, '#6F98D6', .6);
+    s += oxR(340, 236, 64, 106, cube) + '<path d="M340 262H404M340 288H404M340 314H404M356 236V342M372 236V342M388 236V342" stroke="' + ln + '" stroke-width=".8" opacity=".55"/>';
+    var conc = oxT(c, '#A9B1B8'), conc2 = oxT(c, '#949CA4');
+    s += oxR(-10, 272, 250, 6, conc);
+    for (i = 0; i < 6; i++) s += oxR(14 + i * 44, 278, 5, 64, conc2);
+    var tb = oxT(c, '#D7DEE4');
+    s += '<g transform="translate(58 255)">' + oxR(0, 0, 118, 17, tb, ' rx="5"') + oxP('M118 1.5Q128 3 129 12V17H118Z', tb);
+    for (i = 0; i < 6; i++) s += oxR(6 + i * 18.5, 4, 13, 7, P.twin, ' rx="2"');
+    s += oxP('M119 4Q125 5 126 11H119Z', P.twin) + oxR(0, 14, 118, 2, oxT(c, '#C8102E', .6)) + '</g>';
+    s += oxR(0, 326, 160, 16, oxT(c, '#6E9A55')) + '<g fill="' + oxT(c, '#5C8A47') + '"><circle cx="20" cy="328" r="9"/><circle cx="44" cy="330" r="7"/><circle cx="118" cy="329" r="8"/><circle cx="140" cy="331" r="6"/></g>';
+    var ice = oxT(c, '#DCE7EE'), ice2 = oxT(c, '#BCCDDA'), slate = oxT(c, '#3B3F46');
+    s += oxR(162, 262, 68, 64, ice2) + oxCap(c, 162, 262, 68) + oxGrid(c, 168, 270, 4, 3, 15, 17, 10, 9, P.gwin, .35);
+    s += oxR(234, 198, 104, 128, ice) + oxR(234, 198, 5, 128, ice2) + oxCap(c, 234, 198, 104) + oxR(158, 322, 184, 20, slate);
+    s += oxMeter(c, oxCells(241, 300, 5, 6, 18.8, 18.4, 13, 11, 'skew'), P.gwin);
+    s += oxPole(c, 330, 198) + oxNat(c, 'DK', 144, 342, 54);
+    return s + oxStreet(c, false) + oxBike(c, 30, 362, oxT(c, '#C8102E', .6)) + oxBike(c, 70, 366, oxT(c, '#2F62AE', .6)) + oxBike(c, 108, 362, oxT(c, '#E0A13A', .6));
+  },
+  // Taastrup: Hermes Hus, low blocks joined by a green bridge; fields and wind turbines
+  'dk-hermes': function (c) {
+    var P = c.P, s = '', i, r;
+    s += oxTurbine(c, 362, 300, .95) + oxTurbine(c, 392, 312, .75);
+    s += oxR(0, 318, 400, 24, oxT(c, c.snow ? '#E7ECF0' : '#8DAE6A')) + oxR(0, 318, 400, 3, oxT(c, c.snow ? '#D5DCE2' : '#A9C27E'));
+    var pc = oxT(c, '#CFC6B8'), pc2 = oxT(c, '#B2A897'), roof = oxT(c, '#5D5F63'), green = oxT(c, '#79B06F');
+    s += oxR(140, 270, 98, 72, pc) + oxR(140, 270, 5, 72, pc2) + oxR(137, 266, 104, 5, roof) + oxCap(c, 137, 266, 104);
+    s += oxR(252, 270, 96, 72, pc) + oxR(252, 270, 5, 72, pc2) + oxR(249, 266, 102, 5, roof) + oxCap(c, 249, 266, 102);
+    s += oxR(236, 286, 18, 16, green) + oxR(236, 284, 18, 2, roof);
+    var wins = [];
+    for (r = 0; r < 3; r++) for (i = 0; i < 10; i++) wins.push({ x: i < 5 ? 147 + i * 17.6 : 258 + (i - 5) * 17.6, y: 318 - r * 18, w: 11, h: 10 });
+    s += oxMeter(c, wins, P.mwin);
+    s += oxPole(c, 342, 266) + oxNat(c, 'DK', 116, 342, 58) + oxTree(c, 'round', 70, 342, 1) + oxTree(c, 'round', 100, 342, .8);
+    return s + oxStreet(c, false) + oxBus(c, 16, 330, oxT(c, '#F2C230', .7), oxT(c, '#C99A12', .7));
+  },
+  // Copenhagen, Christianshavn: the wings on the harbour, copper towards the water; Our Saviour's spire
+  'dk-christiansbro': function (c) {
+    var P = c.P, s = '', i, r, k;
+    var gold = oxT(c, '#D9B44A', .55);
+    s += oxR(358, 206, 22, 136, oxT(c, '#9A5B45')) + oxR(356, 200, 26, 7, oxT(c, '#7E4936')) + oxP('M360 201L369 114L378 201Z', oxT(c, '#2E3136'));
+    s += '<path d="M361 194L377 184M362 180L376 169M363.4 166L374.6 156M364.8 152L373.2 143M366 139L372 131M367.2 126L370.8 121" stroke="' + gold + '" stroke-width="1.6"/><circle cx="369" cy="112" r="2.2" fill="' + gold + '"/>';
+    var cu = oxT(c, '#6C8C72'), cu2 = oxT(c, '#56735C'), gl = oxT(c, '#BFD3E1'), roof = oxT(c, '#3E4248');
+    var W = [[132, 44, 266], [190, 46, 240], [248, 46, 234], [306, 46, 240]];
+    for (i = 0; i < 3; i++) s += oxR(W[i][0] + W[i][1], W[i + 1][2] + 14, W[i + 1][0] - W[i][0] - W[i][1], 336 - W[i + 1][2] - 14, gl, ' opacity=".9"');
+    W.forEach(function (w) { s += oxR(w[0], w[2], w[1], 336 - w[2], cu) + oxR(w[0], w[2], 4, 336 - w[2], cu2) + oxR(w[0] - 1, w[2] - 3, w[1] + 2, 4, roof) + oxCap(c, w[0] - 1, w[2] - 3, w[1] + 2); });
+    s += oxGrid(c, W[0][0] + 9, W[0][2] + 10, 2, 3, 17, 18, 10, 10, P.gwin, .35);
+    var wins = [];
+    for (r = 0; r < 5; r++) for (k = 1; k < 4; k++) for (i = 0; i < 2; i++) wins.push({ x: W[k][0] + 9 + i * 17, y: 318 - r * 18, w: 11, h: 11 });
+    s += oxMeter(c, wins, P.gwin);
+    s += oxPole(c, 346, 234) + oxR(0, 336, 400, 6, oxT(c, '#8E8F8C')) + oxR(0, 300, 132, 36, oxT(c, '#C9B79A')) + oxGrid(c, 8, 308, 7, 1, 17, 0, 9, 10, P.bwin, .4) + oxNat(c, 'DK', 112, 336, 46);
+    return s + oxWater(c, 342) + oxBoat(c, 34, 352);
+  }
+};
+function heroPlace() {   // the office you're at right now, else your main office, else your country's main office
+  var mine = myOffices(), now = Date.now();
+  if (loc.pos && loc.at && now - loc.at < 30 * 6e4) for (var i = 0; i < mine.length; i++) {
+    if (mine[i].spots.some(function (x) { return haversine(loc.pos.lat, loc.pos.lng, x.lat, x.lng) < 700; })) return mine[i].id;
+  }
+  if (mine.length) return mine[0].id;
+  var f = OFFICES.filter(function (o) { return o.c === S().country; })[0];
+  return f ? f.id : 'fi-vallila';
+}
+
 function scene(o) {
   var W = o.wx || null, P = W ? wxPal(o.phase, W) : PH[o.phase], rnd = mulberry32(o.seed * 7919 + 13), mo = o.month, X = o.sfx || '';
   var r2 = mulberry32(o.seed * 104729 + 7);   // the weather has its own dice, so the windows stay put
+  var place = o.place && OX_SCENES[o.place] ? o.place : 'fi-vallila';
   var snow = W && W.ground !== null ? W.ground : (mo === 11 || mo <= 2);
   var season = (mo >= 10 || mo <= 2) ? 'bare' : mo <= 4 ? 'spring' : mo <= 7 ? 'summer' : 'autumn';
   var leafC = { spring: '#9CCB6A', summer: '#4F9A50', autumn: '#E2A83A' }[season];
@@ -1215,11 +1559,15 @@ function scene(o) {
     }
     s += '</g>';
   });
-  // construction crane (Kalasatama is always being built)
-  s += '<g stroke="' + P.crane + '" stroke-width="1.6" fill="none" stroke-linecap="round"><path d="M381 342V196M338 199H399M381 196L366 199M381 196L396 199M344 199V226"/></g>';
-  if (nightish) s += '<circle cx="381" cy="194" r="1.8" fill="#FF6A55"/>';
+  if (place === 'fi-vallila') {
+    // construction crane (Kalasatama is always being built)
+    s += '<g stroke="' + P.crane + '" stroke-width="1.6" fill="none" stroke-linecap="round"><path d="M381 342V196M338 199H399M381 196L366 199M381 196L396 199M344 199V226"/></g>';
+    if (nightish) s += '<circle cx="381" cy="194" r="1.8" fill="#FF6A55"/>';
+  }
   if (fog) s += '<rect class="wx-drift" style="animation-duration:40s" x="-40" y="200" width="480" height="92" fill="url(#fogG' + X + ')"/>';
   if (W && W.fall) s += wxFall(W, o.phase, r2, false);
+  if (place !== 'fi-vallila') s += OX_SCENES[place]({ o: o, P: P, rnd: rnd, r2: r2, phase: o.phase, snow: snow, season: season, leafC: leafC, nightish: nightish, busy: busy, wet: wet, W: W, X: X });
+  else {
   // old brick hall with a sawtooth roof
   var teeth = 'M4 272';
   for (i = 0; i < 8; i++) { x = 4 + 19 * i; teeth += 'L' + (x + 19) + ' 260L' + (x + 19) + ' 272'; }
@@ -1287,6 +1635,7 @@ function scene(o) {
   s += '<path d="M110 4H118Q121 4 121 8V14H110Z" fill="' + P.twin + '"/>';
   s += '<g fill="#151B24"><circle cx="16" cy="31.5" r="3"/><circle cx="28" cy="31.5" r="3"/><circle cx="94" cy="31.5" r="3"/><circle cx="106" cy="31.5" r="3"/></g>';
   s += '</g>';
+  }
   // weather in front: fog banks, the near rain or snow, lightning
   if (fog) s += '<rect class="wx-drift" style="animation-duration:52s;animation-delay:-20s" x="-40" y="262" width="480" height="76" fill="url(#fogG' + X + ')" opacity=".75"/><rect class="wx-drift" style="animation-duration:46s;animation-delay:-9s" x="-40" y="318" width="480" height="62" fill="url(#fogG' + X + ')" opacity=".55"/>';
   if (W && W.fall) s += wxFall(W, o.phase, r2, true);
@@ -1805,13 +2154,13 @@ function renderHero(st, now) {
   var hero = $('#hero'), phase = skyPhase(now), photo = getPhoto(), W = photo ? null : wxSceneNow(phase);
   hero.className = 'hero ph-' + (photo ? 'photo' : skyCls(phase, W));
   var lit = st.T ? Math.min(10, Math.floor(10 * st.D / st.T + 1e-9)) : 0;
-  var done = st.status === 'done', hr = now.getHours();
-  var key = [photo ? 'photo' + photo.length : phase, now.getMonth(), lit, done, dayNum(now), hr >= 23 || hr < 6 ? 0 : hr >= 19 ? 1 : 2, W ? wxSig(W) : '-'].join('|');
+  var done = st.status === 'done', hr = now.getHours(), place = photo ? '' : heroPlace();
+  var key = [place, photo ? 'photo' + photo.length : phase, now.getMonth(), lit, done, dayNum(now), hr >= 23 || hr < 6 ? 0 : hr >= 19 ? 1 : 2, W ? wxSig(W) : '-'].join('|');
   if (key !== heroKey) {
     var animate = heroKey === '' ? 'load' : (lit > lastLit && lastLit >= 0 ? 'gain' : '');
     $('#heroBg').innerHTML = photo
       ? '<div class="hero-photo" style="background-image:url(\'' + photo + '\')"></div>'
-      : scene({ phase: phase, month: now.getMonth(), lit: lit, done: done, seed: dayNum(now), animate: animate, prevLit: Math.max(0, lastLit), wx: W, hour: hr });
+      : scene({ phase: phase, month: now.getMonth(), lit: lit, done: done, seed: dayNum(now), animate: animate, prevLit: Math.max(0, lastLit), wx: W, hour: hr, place: place });
     heroKey = key; lastLit = lit;
     var tc = document.querySelector('meta[name="theme-color"]');
     if (tc) tc.setAttribute('content', photo ? '#0A1424' : (W ? wxPal(phase, W) : PH[phase]).sky[0]);
@@ -3344,7 +3693,7 @@ setInterval(function () {
 }, 60000);
 
 // for tests
-window.__OD = { easter: easter, holidaysFor: holidaysFor, computeStats: computeStats, periodOf: periodOf, suggest: suggest, perWeekText: perWeekText, whatIf: whatIf, isoWeek: isoWeek, K: K, sunTimes: sunTimes, skyPhase: skyPhase, syncRemote: syncRemote, uploadPlan: uploadPlan, openWiz: openWiz, getState: function () { return state; }, getWiz: function () { return wiz; }, startTour: startTour, getTour: function () { return tour; }, leaveRuns: leaveRuns, hasCampus: hasCampus, spots: DEFAULT_SPOTS, offices: OFFICES, myOffices: function () { return myOffices().map(function (o) { return o.id; }); }, holidays: holidaysFor, wxInterp: wxInterp, wxScene: wxScene, wxRefresh: wxRefresh, wxPlace: wxPlace, getWx: function () { return wx; } };
+window.__OD = { easter: easter, holidaysFor: holidaysFor, computeStats: computeStats, periodOf: periodOf, suggest: suggest, perWeekText: perWeekText, whatIf: whatIf, isoWeek: isoWeek, K: K, sunTimes: sunTimes, skyPhase: skyPhase, syncRemote: syncRemote, uploadPlan: uploadPlan, openWiz: openWiz, getState: function () { return state; }, getWiz: function () { return wiz; }, startTour: startTour, getTour: function () { return tour; }, leaveRuns: leaveRuns, hasCampus: hasCampus, spots: DEFAULT_SPOTS, offices: OFFICES, myOffices: function () { return myOffices().map(function (o) { return o.id; }); }, holidays: holidaysFor, scene: scene, places: Object.keys(OX_SCENES), heroPlace: heroPlace, wxInterp: wxInterp, wxScene: wxScene, wxRefresh: wxRefresh, wxPlace: wxPlace, getWx: function () { return wx; } };
 
 if (!FRAMED && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   try { var ml = document.createElement('link'); ml.rel = 'manifest'; ml.href = 'manifest.webmanifest'; document.head.appendChild(ml); } catch (e) {}
